@@ -1,8 +1,8 @@
 """
-자동화 규칙 엔진 v1 (플랫폼 키트 코어, docs/부록F 7장)
+AI 스마트 학습 좌석 자동화 규칙 엔진.
 
 반복적인 자동화(임계값·스케줄·비전 라벨)를 **코드 없이 데이터로** 처리합니다.
-복잡한 게임·미션 로직은 여기서 다루지 않고 프론트엔드 시나리오가 담당합니다.
+센서, 비전 이벤트와 시간 조건을 조명·진동 장치 동작에 연결합니다.
 
 트리거 3종
   - sensor_threshold : {"slot_id","field","op",">=","value",28,"for_seconds":5}
@@ -13,8 +13,7 @@
   - set_actuator : {"slot_id","state","value",("after_seconds":60)}
   - notify       : {"level":"info|warn|alert","message",("after_seconds":60)}
 
-`after_seconds`가 타이머 역할을 합니다 — "미션 성공 후 60초 뒤 확인" 같은 순차 동작을
-규칙만으로 표현할 수 있습니다.
+`after_seconds`를 사용하면 감지 후 일정 시간이 지난 뒤 피드백을 실행할 수 있습니다.
 
 임계값 규칙은 **상태가 바뀔 때만** 발동합니다(엣지 트리거). 센서가 1초마다 보고해도
 같은 액션을 반복해서 쏟아내지 않습니다.
@@ -32,8 +31,8 @@ from websocket_manager import ws_manager
 
 logger = logging.getLogger("backend.services.rule_engine")
 
-# 시간대 (알람 스케줄러와 같은 값을 쓰되, 키트 이름을 우선한다)
-PLATFORM_TIMEZONE = os.getenv("PLATFORM_TIMEZONE") or os.getenv("ALARM_TIMEZONE", "Asia/Seoul")
+# schedule 자동화에 사용할 프로젝트 시간대
+PLATFORM_TIMEZONE = os.getenv("PLATFORM_TIMEZONE", "Asia/Seoul")
 
 _OPERATORS = {
     ">": lambda a, b: a > b,
@@ -312,8 +311,8 @@ class RuleEngine:
         """
         액션 하나를 N초 뒤에 딱 한 번 실행합니다 (POST /api/timers).
 
-        프론트엔드 시나리오는 브라우저 탭이 닫히면 멈추므로, "미션 성공 60초 뒤 확인"처럼
-        화면 없이도 일어나야 하는 동작은 이 타이머로 백엔드에 맡깁니다 (부록F 9-3절).
+        브라우저가 닫힌 뒤에도 실행되어야 하는 지연 조명·진동 피드백을
+        이 타이머로 백엔드에 맡깁니다.
         규칙과 달리 저장되지 않으므로 서버를 재시작하면 사라집니다.
         """
         pseudo_rule = {"id": None, "name": label}

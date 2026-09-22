@@ -46,25 +46,13 @@ CREATE TABLE IF NOT EXISTS vision_events (
   detected BOOLEAN NOT NULL,
   count INT DEFAULT 0,
   confidence FLOAT NULL,
-  label VARCHAR(50) NULL,           -- 감지된 클래스/제스처 이름 (예: 'person', 'rock')
+  label VARCHAR(50) NULL,           -- 좌석 또는 감지 상태 라벨 (예: 'SEAT_01')
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- 5. 앱 설정 테이블 (알람 예약처럼 서버 재시작 후에도 유지되어야 하는 값)
+-- 5. 앱 설정 테이블 (서버 재시작 후에도 유지되어야 하는 값)
 CREATE TABLE IF NOT EXISTS app_settings (
   setting_key VARCHAR(50) PRIMARY KEY,
   setting_value JSON NULL,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
-
--- ==============================================================================
--- 시드 데이터 (AGENTS.md 팀 정보: 스마트 기상 시스템 센서 및 액추에이터)
--- 주의: 시드 INSERT에는 desired_state/current_state를 넣지 않는다 (재실행 시 상태 보존)
--- ==============================================================================
-INSERT INTO devices (id, name, kind) VALUES
-  ('buzzer_1', '알람 출력 장치(피에조 부저)', 'buzzer'),
-  ('touch_pad_1', '패드 화면/터치 입력', 'touch_pad'),
-  ('camera_1', '기상 감지 카메라', 'camera')
-ON DUPLICATE KEY UPDATE
-  name = VALUES(name),
-  kind = VALUES(kind);

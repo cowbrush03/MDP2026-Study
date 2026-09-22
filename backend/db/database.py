@@ -33,7 +33,7 @@ _JSON_COLUMNS = (
 )
 
 # ==============================================================================
-# 플랫폼 키트 슬롯 규약 (docs/부록F-IoT-개발-플랫폼-키트-규약.md 2장)
+# 학습 좌석의 센서·액추에이터 슬롯 규약
 #   sensor_01 ~ sensor_10 / actuator_01 ~ actuator_10 — 20개 고정, 추가·삭제 없음
 #   사용하지 않는 슬롯은 enabled=FALSE로 둔다 (삭제가 아니라 비활성)
 # ==============================================================================
@@ -94,61 +94,6 @@ def _ensure_column(cursor, table: str, column: str, ddl: str) -> None:
     if row and int(row["cnt"]) == 0:
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
         logger.info(f"테이블 '{table}'에 '{column}' 컬럼을 추가했습니다.")
-
-# 1차 완성본(wakeup)의 디바이스 → 플랫폼 슬롯 대응표 (부록F 12장)
-LEGACY_DEVICE_MIGRATION = {
-    "buzzer_1": "actuator_01",
-    "touch_pad_1": "sensor_01",
-    # camera_1은 슬롯이 아니라 vision_events로 들어오므로 대응 슬롯이 없다
-    "camera_1": None,
-}
-
-# 1차 완성본의 종류 이름 → 키트 표준 이름 (Mock 시뮬레이션·아이콘이 이 이름을 봅니다)
-LEGACY_KIND_ALIASES = {"touch_pad": "touch"}
-
-
-def _migrate_legacy_devices(cursor) -> None:
-    """
-    레거시 디바이스를 슬롯으로 이관합니다 (1차 완성본을 이미 올린 팀 호환).
-
-    행을 지우지 않는 이유: sensor_readings·control_log가 device_id로 이력을 가리키고 있어서,
-    지우면 학생들이 만든 기록이 통째로 고아가 됩니다. 대신 대시보드에서만 숨깁니다.
-    쓰고 있던 부품은 대응 슬롯을 켠 채로 넘겨 주므로, 올리자마자 대시보드가 비지 않습니다.
-    """
-    for legacy_id, slot_id in LEGACY_DEVICE_MIGRATION.items():
-        cursor.execute("SELECT id, name, kind, enabled FROM devices WHERE id = %s", (legacy_id,))
-        legacy = cursor.fetchone()
-        if not legacy:
-            continue
-        was_enabled = bool(legacy.get("enabled"))
-
-        if slot_id:
-            cursor.execute(
-                "SELECT id, label, kind, enabled FROM devices WHERE id = %s AND slot_index >= 1",
-                (slot_id,),
-            )
-            slot = cursor.fetchone()
-            if slot:
-                # 팀이 이미 설정한 슬롯은 건드리지 않습니다 (빈 칸만 채웁니다).
-                kind = LEGACY_KIND_ALIASES.get(legacy.get("kind"), legacy.get("kind"))
-                cursor.execute(
-                    """
-                    UPDATE devices SET
-                        label = COALESCE(label, %s),
-                        kind = IF(kind = %s, %s, kind),
-                        enabled = IF(%s AND NOT enabled, TRUE, enabled)
-                    WHERE id = %s
-                    """,
-                    (legacy.get("name"), UNASSIGNED_KIND, kind, was_enabled, slot_id),
-                )
-
-        if was_enabled:
-            cursor.execute("UPDATE devices SET enabled = FALSE WHERE id = %s", (legacy_id,))
-            logger.info(
-                f"[이관] 레거시 디바이스 '{legacy_id}'를 대시보드에서 숨겼습니다"
-                + (f" (이제 '{slot_id}' 슬롯을 쓰세요)." if slot_id else " (비전 이벤트로 대체).")
-            )
-
 
 # DB 상태 (DB가 꺼져 있어도 시스템이 죽지 않도록 상태만 기록하고 진행한다)
 _db_status: Dict[str, Any] = {
@@ -394,7 +339,7 @@ def init_db() -> None:
                 """
             )
 
-            # 5) app_settings — 알람 예약처럼 서버 재시작 후에도 살아남아야 하는 설정 (부록A 제9장)
+            # 5) app_settings — 서버 재시작 후에도 유지되어야 하는 프로젝트 설정
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS app_settings (
@@ -405,7 +350,7 @@ def init_db() -> None:
                 """
             )
 
-            # 6) rules — 플랫폼 키트 자동화 규칙 (부록F 7장)
+            # 6) rules — 학습 좌석 자동화 규칙
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS rules (
@@ -421,17 +366,12 @@ def init_db() -> None:
                 """
             )
 
-            # 기존 DB에 없는 컬럼을 채워 넣는다 (1차 완성본에서 올라온 팀 호환)
+            # 기존 프로젝트 DB에 없는 컬럼을 채워 넣는다.
             _ensure_column(cursor, "vision_events", "label", "VARCHAR(50) NULL")
             for column, ddl in SLOT_COLUMNS:
                 _ensure_column(cursor, "devices", column, ddl)
 
-            # 1차 완성본(wakeup)에서 올라온 팀의 레거시 디바이스를 슬롯으로 이관한다.
-            # 이력(sensor_readings·control_log)은 device_id로 남아 있으므로 행 자체는 지우지 않고,
-            # 대시보드에서만 숨긴다(enabled=FALSE). 실제 제어는 슬롯이 이어받는다.
-            _migrate_legacy_devices(cursor)
-
-            # 플랫폼 키트 슬롯 20개 시드 (부록F 2장)
+            # 학습 좌석 슬롯 20개 시드
             # 처음부터 모두 만들어 두고, 사용하지 않는 슬롯은 enabled=FALSE로 둔다.
             # kind는 NOT NULL이므로 아직 배정되지 않은 슬롯은 UNASSIGNED_KIND로 채운다.
             for slot_id, role, index in iter_slot_definitions():
@@ -447,7 +387,7 @@ def init_db() -> None:
                 )
     logger.info(
         "Database initialized successfully "
-        f"(플랫폼 슬롯 {len(SENSOR_SLOTS) + len(ACTUATOR_SLOTS)}개)."
+        f"(학습 좌석 슬롯 {len(SENSOR_SLOTS) + len(ACTUATOR_SLOTS)}개)."
     )
 
 
@@ -515,7 +455,7 @@ def update_current_state(
     """
     라즈베리파이(또는 Mock)가 보고한 실제 상태(current_state)를 DB에 갱신합니다.
     이 함수는 '기기가 실제로 반영한 결과'만 기록합니다 — 백엔드가 명령한 값은
-    update_desired_state()에 기록해야 부록A의 desired/current 계약이 유지됩니다.
+    update_desired_state()에 기록해야 명령 상태와 실제 상태가 분리됩니다.
     """
     val_json = json.dumps(current_value) if current_value is not None else None
     with get_db_connection() as conn:
@@ -674,7 +614,7 @@ def get_recent_vision_events(limit: int = 20) -> List[Dict[str, Any]]:
 
 
 # ==============================================================================
-# 앱 설정(App Settings) — 알람 예약처럼 재시작 후에도 유지되어야 하는 값
+# 앱 설정(App Settings) — 재시작 후에도 유지되어야 하는 값
 # ==============================================================================
 
 @_tolerant(lambda: None)
@@ -715,7 +655,7 @@ def set_app_setting(key: str, value: Optional[Any]) -> bool:
 
 
 # ==============================================================================
-# 플랫폼 키트 — 슬롯 레지스트리 (부록F 2·3장)
+# 학습 좌석 — 슬롯 레지스트리
 # ==============================================================================
 
 @_tolerant(lambda: [])
@@ -771,7 +711,7 @@ def update_slot_metadata(slot_id: str, fields: Dict[str, Any]) -> bool:
 @_tolerant(lambda: {"registered": [], "disabled": [], "rejected": []})
 def register_slots(slots: List[Dict[str, Any]], exclusive: bool = True) -> Dict[str, List[str]]:
     """
-    라즈베리파이가 부팅 시 자기 슬롯 매핑을 일괄 등록합니다 (부록F 5-2절).
+    라즈베리파이가 부팅 시 학습 좌석의 슬롯 매핑을 일괄 등록합니다.
 
     exclusive=True면 목록에 없는 슬롯은 자동으로 enabled=FALSE가 됩니다
     → pi의 slot_map.py에서 한 줄을 지우면 대시보드에서도 사라집니다.
@@ -846,7 +786,7 @@ def get_latest_reading(slot_id: str) -> Optional[Dict[str, Any]]:
 
 
 # ==============================================================================
-# 플랫폼 키트 — 자동화 규칙 (부록F 7장)
+# 학습 좌석 — 자동화 규칙
 # ==============================================================================
 
 @_tolerant(lambda: [])
