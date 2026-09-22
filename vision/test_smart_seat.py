@@ -1,0 +1,103 @@
+"""Deterministic tests for the smart-seat temporal decisions."""
+
+import unittest
+
+from detectors._smart_seat_state import SeatStateTracker
+from detectors.study_seats import SENSITIVITY_PROFILES
+
+
+class SeatStateTrackerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tracker = SeatStateTracker(baseline_alpha=0.0, calibration_seconds=0.0,
+                                        measurement_alpha=1.0)
+        self.normal = dict(occupied=True, ear=0.30, nose_y=0.40, nose_x=0.50,
+                           face_height=0.30, face_width=0.24, roll_degrees=0.0)
+
+    def update(self, now: float, **changes):
+        values = dict(self.normal)
+        values.update(changes)
+        return self.tracker.update(now=now, **values)
+
+    def test_eye_closure_requires_two_seconds_and_resets(self) -> None:
+        self.update(0.0)
+        self.assertFalse(self.update(1.0, ear=0.15).drowsiness_detected)
+        self.assertTrue(self.update(3.01, ear=0.15).drowsiness_detected)
+        self.assertFalse(self.update(3.1, ear=0.30).drowsiness_detected)
+
+    def test_normal_looking_down_is_allowed(self) -> None:
+        self.update(0.0)
+        self.update(1.0, nose_y=0.45)
+        state = self.update(1.9, nose_y=0.45)
+        self.assertEqual("GOOD", state.posture_status)
+
+    def test_severe_head_drop_is_reported_after_hold_time(self) -> None:
+        self.update(0.0)
+        self.update(1.0, nose_y=0.49)
+        state = self.update(1.9, nose_y=0.49)
+        self.assertEqual("TURTLE_NECK", state.posture_status)
+        self.assertIn("HEAD_DROPPED", state.posture_reasons)
+
+    def test_forward_lean_is_detected_by_face_scale(self) -> None:
+        self.update(0.0)
+        self.update(1.0, face_height=0.40)
+        state = self.update(1.9, face_height=0.40)
+        self.assertIn("LEANED_FORWARD", state.posture_reasons)
+
+    def test_side_lean_and_head_tilt_are_detected(self) -> None:
+        self.update(0.0)
+        self.update(1.0, nose_x=0.56, roll_degrees=15.0)
+        state = self.update(1.9, nose_x=0.56, roll_degrees=15.0)
+        self.assertIn("LEANED_SIDEWAYS", state.posture_reasons)
+        self.assertIn("HEAD_TILTED", state.posture_reasons)
+
+    def test_missing_face_is_unknown_not_drowsy(self) -> None:
+        state = self.tracker.update(now=1.0, occupied=True, ear=None, nose_y=None,
+                                    nose_x=None, face_height=None, face_width=None,
+                                    roll_degrees=None)
+        self.assertEqual("UNKNOWN", state.posture_status)
+        self.assertFalse(state.drowsiness_detected)
+
+    def test_missing_face_after_calibration_becomes_posture_warning(self) -> None:
+        self.update(0.0)
+        missing = dict(occupied=True, ear=None, nose_y=None, nose_x=None,
+                       face_height=None, face_width=None, roll_degrees=None)
+        self.tracker.update(now=1.0, **missing)
+        state = self.tracker.update(now=2.6, **missing)
+        self.assertEqual("TURTLE_NECK", state.posture_status)
+        self.assertEqual(("FACE_NOT_VISIBLE",), state.posture_reasons)
+
+    def test_manual_reset_for_new_visitor(self) -> None:
+        self.update(0.0)
+        self.tracker.reset()
+        state = self.update(1.0, nose_y=0.55)
+        self.assertEqual("GOOD", state.posture_status)
+        self.assertAlmostEqual(0.55, state.baseline_y)
+
+    def test_long_absence_resets_baseline(self) -> None:
+        self.update(0.0)
+        absent = dict(occupied=False, ear=None, nose_y=None, nose_x=None,
+                      face_height=None, face_width=None, roll_degrees=None)
+        self.tracker.update(now=1.0, **absent)
+        state = self.tracker.update(now=31.1, **absent)
+        self.assertIsNone(state.baseline_y)
+
+    def test_relaxed_profile_is_globally_looser(self) -> None:
+        relaxed = SENSITIVITY_PROFILES["relaxed"]
+        normal = SENSITIVITY_PROFILES["normal"]
+        self.assertGreater(relaxed["drowsy"], normal["drowsy"])
+        self.assertGreater(relaxed["severe_drop"], normal["severe_drop"])
+        self.assertGreater(relaxed["forward"], normal["forward"])
+        self.assertGreater(relaxed["hold"], normal["hold"])
+
+    def test_initial_calibration_averages_frames_before_judging(self) -> None:
+        tracker = SeatStateTracker(calibration_seconds=1.0, measurement_alpha=1.0)
+        first = tracker.update(now=0.0, **self.normal)
+        second = tracker.update(now=0.5, **{**self.normal, "nose_y": 0.42})
+        ready = tracker.update(now=1.1, **{**self.normal, "nose_y": 0.41})
+        self.assertEqual(("CALIBRATING",), first.posture_reasons)
+        self.assertEqual(("CALIBRATING",), second.posture_reasons)
+        self.assertEqual("GOOD", ready.posture_status)
+
+
+if __name__ == "__main__":
+    unittest.main()

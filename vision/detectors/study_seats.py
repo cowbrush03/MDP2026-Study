@@ -1,0 +1,322 @@
+"""PRD vision detector for the team's single AI smart-study seat."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from ._smart_seat_state import SeatStateTracker, SeatVisionState
+from .base import DetectionEvent, FrameDetector
+from ._person_detector import PersonDetector
+
+logger = logging.getLogger("vision.detectors.study_seats")
+
+SEAT_ID = os.getenv("SMART_SEAT_ID", "SEAT_01")
+MIN_PERSON_CONFIDENCE = float(os.getenv("SMART_SEAT_PERSON_CONFIDENCE", "0.50"))
+LEFT_EYE = (33, 160, 158, 133, 153, 144)
+RIGHT_EYE = (362, 385, 387, 263, 373, 380)
+NOSE_TIP, FACE_TOP, FACE_BOTTOM = 1, 10, 152
+FACE_LEFT, FACE_RIGHT = 234, 454
+LEFT_EYE_CENTER, RIGHT_EYE_CENTER = 33, 263
+
+SENSITIVITY_PROFILES = {
+    "relaxed": {
+        "ear": 0.18, "drowsy": 2.5, "drop": 0.16, "severe_drop": 0.32,
+        "forward": 1.28, "lateral": 0.30, "tilt": 18.0,
+        "hold": 1.3, "face_missing": 2.5,
+    },
+    "normal": {
+        "ear": 0.21, "drowsy": 2.0, "drop": 0.12, "severe_drop": 0.25,
+        "forward": 1.18, "lateral": 0.22, "tilt": 12.0,
+        "hold": 0.8, "face_missing": 1.5,
+    },
+    "sensitive": {
+        "ear": 0.23, "drowsy": 1.5, "drop": 0.09, "severe_drop": 0.20,
+        "forward": 1.12, "lateral": 0.16, "tilt": 8.0,
+        "hold": 0.5, "face_missing": 1.0,
+    },
+}
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        logger.warning("%s must be numeric; using %s", name, default)
+        return default
+
+
+def _distance(a: Any, b: Any) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
+
+
+def eye_aspect_ratio(landmarks: Sequence[Any], indexes: Sequence[int]) -> float:
+    """Calculate the standard six-point eye aspect ratio."""
+    p1, p2, p3, p4, p5, p6 = (landmarks[index] for index in indexes)
+    horizontal = 2.0 * _distance(p1, p4)
+    if horizontal <= 1e-9:
+        return 0.0
+    return (_distance(p2, p6) + _distance(p3, p5)) / horizontal
+
+
+class Detector(FrameDetector):
+    name = "study_seats"
+    labels = (SEAT_ID,)
+    description = "스마트 학습 좌석 착석·졸음·자세 감지"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._face_landmarker = None
+        self._mp = None
+        self._person_detector = None
+        self._last_state: Optional[SeatVisionState] = None
+        self._last_face_points: List[Tuple[int, int]] = []
+        self._last_person_seen_at: Optional[float] = None
+        self._occupancy_grace_seconds = _env_float("SMART_SEAT_OCCUPANCY_GRACE_SECONDS", 1.5)
+        self.sensitivity = os.getenv("SMART_SEAT_SENSITIVITY", "relaxed").strip().lower()
+        if self.sensitivity not in SENSITIVITY_PROFILES:
+            logger.warning("알 수 없는 민감도 '%s'; normal을 사용합니다.", self.sensitivity)
+            self.sensitivity = "normal"
+        profile = SENSITIVITY_PROFILES[self.sensitivity]
+        self._tracker = SeatStateTracker(
+            ear_threshold=_env_float("SMART_SEAT_EAR_THRESHOLD", profile["ear"]),
+            drowsy_seconds=_env_float("SMART_SEAT_DROWSY_SECONDS", profile["drowsy"]),
+            posture_drop_ratio=_env_float("SMART_SEAT_POSTURE_DROP_RATIO", profile["drop"]),
+            severe_drop_ratio=_env_float("SMART_SEAT_SEVERE_DROP_RATIO", profile["severe_drop"]),
+            forward_scale_ratio=_env_float("SMART_SEAT_FORWARD_SCALE_RATIO", profile["forward"]),
+            lateral_shift_ratio=_env_float("SMART_SEAT_LATERAL_SHIFT_RATIO", profile["lateral"]),
+            head_tilt_degrees=_env_float("SMART_SEAT_HEAD_TILT_DEGREES", profile["tilt"]),
+            posture_hold_seconds=_env_float("SMART_SEAT_POSTURE_HOLD_SECONDS", profile["hold"]),
+            face_missing_seconds=_env_float("SMART_SEAT_FACE_MISSING_SECONDS", profile["face_missing"]),
+            absence_reset_seconds=_env_float("SMART_SEAT_VISITOR_RESET_SECONDS", 3.0),
+            calibration_seconds=_env_float("SMART_SEAT_CALIBRATION_SECONDS", 1.2),
+            measurement_alpha=_env_float("SMART_SEAT_SMOOTHING_ALPHA", 0.25),
+        )
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision
+
+            model_path = os.path.join(os.path.dirname(__file__), "..", "face_landmarker.task")
+            options = vision.FaceLandmarkerOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=os.path.abspath(model_path)),
+                running_mode=vision.RunningMode.VIDEO,
+                num_faces=1,
+                min_face_detection_confidence=0.5,
+                min_face_presence_confidence=0.5,
+                min_tracking_confidence=0.5,
+            )
+            self._face_landmarker = vision.FaceLandmarker.create_from_options(options)
+            self._mp = mp
+            self._person_detector = PersonDetector(MIN_PERSON_CONFIDENCE)
+        except Exception as exc:
+            self.disable(f"MediaPipe Face Landmarker 초기화 실패: {exc}")
+
+    def detect(self, frame_bgr, config: Dict[str, Any]) -> List[DetectionEvent]:
+        if frame_bgr is None or self._face_landmarker is None or self._mp is None:
+            return []
+
+        import cv2
+
+        height, width = frame_bgr.shape[:2]
+        people = self._person_detector.detect(frame_bgr) if self._person_detector else []
+        person_confidence = max((float(p["confidence"]) for p in people), default=None)
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
+        result = self._face_landmarker.detect_for_video(
+            mp_image, int(time.monotonic() * 1000)
+        )
+        face = result.face_landmarks[0] if result.face_landmarks else None
+        now = time.monotonic()
+        if people or face is not None:
+            self._last_person_seen_at = now
+        occupied = bool(people) or face is not None or (
+            self._last_person_seen_at is not None
+            and now - self._last_person_seen_at <= self._occupancy_grace_seconds
+        )
+
+        ear: Optional[float] = None
+        nose_y: Optional[float] = None
+        nose_x: Optional[float] = None
+        face_height: Optional[float] = None
+        face_width: Optional[float] = None
+        roll_degrees: Optional[float] = None
+        self._last_face_points = []
+        if face is not None:
+            landmarks = face
+            ear = (
+                eye_aspect_ratio(landmarks, LEFT_EYE)
+                + eye_aspect_ratio(landmarks, RIGHT_EYE)
+            ) / 2.0
+            nose_y = float(landmarks[NOSE_TIP].y)
+            nose_x = float(landmarks[NOSE_TIP].x)
+            face_height = abs(float(landmarks[FACE_BOTTOM].y - landmarks[FACE_TOP].y))
+            face_width = abs(float(landmarks[FACE_RIGHT].x - landmarks[FACE_LEFT].x))
+            left_eye = landmarks[LEFT_EYE_CENTER]
+            right_eye = landmarks[RIGHT_EYE_CENTER]
+            roll_degrees = math.degrees(math.atan2(
+                right_eye.y - left_eye.y, right_eye.x - left_eye.x
+            ))
+            indexes = set(LEFT_EYE + RIGHT_EYE + (
+                NOSE_TIP, FACE_TOP, FACE_BOTTOM, FACE_LEFT, FACE_RIGHT,
+            ))
+            self._last_face_points = [
+                (int(landmarks[i].x * width), int(landmarks[i].y * height)) for i in indexes
+            ]
+
+        state = self._tracker.update(
+            now=now,
+            occupied=occupied,
+            ear=ear,
+            nose_y=nose_y,
+            nose_x=nose_x,
+            face_height=face_height,
+            face_width=face_width,
+            roll_degrees=roll_degrees,
+        )
+        self._last_state = state
+
+        feedback_targets: List[str] = []
+        if state.drowsiness_detected:
+            feedback_targets.append("SEAT_CUSHION")
+        if state.posture_status == "TURTLE_NECK":
+            feedback_targets.append("BACKREST")
+
+        extra: Dict[str, Any] = {
+            "seat_id": SEAT_ID,
+            "is_occupied": state.occupied,
+            "drowsiness_detected": state.drowsiness_detected,
+            "posture_status": state.posture_status,
+            "posture_reasons": list(state.posture_reasons),
+            "eyes_closed_seconds": round(state.eyes_closed_seconds, 2),
+            "feedback_targets": feedback_targets,
+            "sensitivity": self.sensitivity,
+        }
+        if ear is not None:
+            extra["ear"] = round(ear, 3)
+        if state.nose_y is not None:
+            extra["nose_y"] = round(state.nose_y, 4)
+        if state.baseline_y is not None:
+            extra["baseline_y"] = round(state.baseline_y, 4)
+        if face_height is not None:
+            extra["face_height"] = round(face_height, 4)
+        if roll_degrees is not None:
+            extra["head_roll_degrees"] = round(roll_degrees, 1)
+        if state.drowsiness_detected and state.posture_status == "TURTLE_NECK":
+            extra["warning"] = "COMBINED"
+        elif state.drowsiness_detected:
+            extra["warning"] = "DROWSINESS"
+        elif state.posture_status == "TURTLE_NECK":
+            extra["warning"] = "POSTURE"
+        else:
+            extra["warning"] = "NONE"
+
+        return [DetectionEvent(
+            label=SEAT_ID,
+            detected=state.occupied,
+            confidence=person_confidence,
+            count=1 if state.occupied else 0,
+            event_type="SEAT_TELEMETRY",
+            extra=extra,
+        )]
+
+    def draw(self, frame_bgr, events: Sequence[DetectionEvent]) -> None:
+        if frame_bgr is None or not events:
+            return
+        import cv2
+
+        extra = events[0].extra
+        posture = extra.get("posture_status", "UNKNOWN")
+        reasons = extra.get("posture_reasons", [])
+        drowsy = bool(extra.get("drowsiness_detected"))
+        occupied = bool(extra.get("is_occupied"))
+        calibrating = "CALIBRATING" in reasons
+        face_missing = "FACE_NOT_VISIBLE" in reasons
+
+        posture_status = "EMPTY"
+        posture_detail = "Waiting for visitor"
+        posture_color = (130, 130, 130)
+        if occupied and calibrating:
+            posture_status, posture_detail = "CALIBRATING", "Look forward briefly"
+            posture_color = (0, 200, 255)
+        elif occupied and posture == "TURTLE_NECK":
+            posture_status = "WARNING"
+            posture_detail = " / ".join(reasons) or "BAD POSTURE"
+            posture_color = (0, 80, 255)
+        elif occupied and posture == "GOOD":
+            posture_status, posture_detail = "GOOD", "Posture is stable"
+            posture_color = (0, 190, 0)
+        elif occupied:
+            posture_status, posture_detail = "NO FACE", "Face landmarks unavailable"
+            posture_color = (0, 170, 255)
+
+        drowsy_status = "EMPTY"
+        drowsy_detail = "Waiting for visitor"
+        drowsy_color = (130, 130, 130)
+        if occupied and calibrating:
+            drowsy_status, drowsy_detail = "CALIBRATING", "Eye baseline in progress"
+            drowsy_color = (0, 200, 255)
+        elif occupied and drowsy:
+            drowsy_status = "DROWSY"
+            drowsy_detail = f"Eyes closed {extra['eyes_closed_seconds']:.1f}s"
+            drowsy_color = (0, 0, 255)
+        elif occupied and face_missing:
+            drowsy_status, drowsy_detail = "NO FACE", "Drowsiness unavailable"
+            drowsy_color = (0, 170, 255)
+        elif occupied:
+            drowsy_status = "AWAKE"
+            drowsy_detail = f"EAR {extra.get('ear', '-')}"
+            drowsy_color = (0, 190, 0)
+
+        landmark_color = (0, 0, 255) if drowsy or posture == "TURTLE_NECK" else (0, 200, 0)
+        for point in self._last_face_points:
+            cv2.circle(frame_bgr, point, 2, landmark_color, -1)
+
+        margin, gap, top, panel_height = 12, 10, 12, 106
+        panel_width = max(140, (frame_bgr.shape[1] - margin * 2 - gap) // 2)
+        self._draw_status_panel(frame_bgr, (margin, top), panel_width, panel_height,
+                                "POSTURE", posture_status, posture_detail, posture_color)
+        self._draw_status_panel(frame_bgr, (margin + panel_width + gap, top),
+                                panel_width, panel_height, "DROWSINESS",
+                                drowsy_status, drowsy_detail, drowsy_color)
+
+    @staticmethod
+    def _draw_status_panel(frame_bgr, origin: Tuple[int, int], width: int, height: int,
+                           title: str, status: str, detail: str,
+                           color: Tuple[int, int, int]) -> None:
+        import cv2
+
+        x, y = origin
+        overlay = frame_bgr.copy()
+        cv2.rectangle(overlay, (x, y), (x + width, y + height), (20, 20, 20), -1)
+        cv2.addWeighted(overlay, 0.76, frame_bgr, 0.24, 0, frame_bgr)
+        cv2.rectangle(frame_bgr, (x, y), (x + width, y + height), color, 3)
+        cv2.putText(frame_bgr, title, (x + 12, y + 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.52, (210, 210, 210), 1, cv2.LINE_AA)
+        cv2.putText(frame_bgr, status, (x + 12, y + 59),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.88, color, 2, cv2.LINE_AA)
+        max_chars = max(12, int(width / 8.5))
+        cv2.putText(frame_bgr, detail[:max_chars], (x + 12, y + 88),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (235, 235, 235), 1, cv2.LINE_AA)
+
+    def status_text(self) -> str:
+        if self._last_state is None:
+            return "스마트 좌석: 얼굴/착석 대기"
+        if not self._last_state.occupied:
+            return "스마트 좌석: 비어 있음"
+        return (
+            f"스마트 좌석: 자세 {self._last_state.posture_status}, "
+            f"졸음 {'감지' if self._last_state.drowsiness_detected else '정상'}"
+        )
+
+    def reset_baseline(self) -> None:
+        self._tracker.reset()
+        self._last_state = None
+        logger.info("방문자 기준 자세를 초기화했습니다. 다음 얼굴에서 다시 보정합니다.")
+
+    def close(self) -> None:
+        if self._face_landmarker is not None:
+            self._face_landmarker.close()

@@ -1,0 +1,21 @@
+# [Windows 환경 초경량 ONNX 비전 클라이언트]
+# PyTorch(수 GB) 없이 가벼운 ONNX Runtime 및 OpenCV DNN으로 즉시 구동됩니다.
+# 설치 시간: 약 5~10초 (학내망 트래픽 부담 0%)
+#
+# 가상환경 생성 및 설치:
+#   py -3.12 -m venv venv
+#   .\venv\Scripts\Activate.ps1
+#   pip install -r requirements.txt
+
+# 초경량 고속 추론 엔진 및 영상 처리
+onnxruntime>=1.18.0
+opencv-python>=4.9.0.80,<5
+numpy<2; python_version < "3.13"
+numpy>=2.0.0; python_version >= "3.13"
+
+# Face Landmarker Tasks API와 vision/face_landmarker.task를 사용합니다.
+mediapipe>=0.10.14,<0.11; python_version < "3.13"
+
+# 백엔드 REST API 통신 및 환경설정
+requests>=2.28.0
+python-dotenv>=1.0.0

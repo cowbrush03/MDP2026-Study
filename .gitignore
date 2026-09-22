@@ -1,0 +1,65 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node and Next.js
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local databases and runtime files
+*.db
+*.sqlite
+*.sqlite3
+*.pid
+*.sock
+logs/
+*.log
+
+# Generated and temporary files
+context_packs/
+screenshots/
+captures/
+recordings/
+*.tmp
+*.temp
+.cache/
+scratch_*
+
+# AI models are ignored unless explicitly required by this project
+*.pt
+*.onnx
+*.task
+!vision/yolov8n.onnx
+!vision/face_landmarker.task
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
