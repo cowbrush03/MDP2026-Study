@@ -220,7 +220,8 @@ export default function Page() {
           calibrationTimerRef.current
         );
 
-        calibrationTimerRef.current = null;
+        calibrationTimerRef.current =
+          null;
       }
 
       return;
@@ -435,14 +436,9 @@ export default function Page() {
       ]
     );
 
-    /*
-     * 감지 상태 저장
-     * 이 값이 있을 때 빨간 경고 테두리가
-     * 깜빡이면서 표시됨
-     */
     setLastDetection(type);
 
-    /* 졸음 감지 시 등받이 + 방석 진동 */
+    // 졸음 감지 시 등받이 + 방석 진동
     if (
       type === "drowsiness"
     ) {
@@ -455,9 +451,7 @@ export default function Page() {
       );
     }
 
-    /*
-     * 2.5초 후 경고 종료
-     */
+    // 2.5초 후 경고 종료
     window.setTimeout(() => {
       setLastDetection(null);
     }, 2500);
@@ -507,33 +501,6 @@ export default function Page() {
         "drowsiness"
     ).length;
 
-  const qrData =
-    encodeURIComponent(
-      [
-        "스마트 좌석 학습 결과",
-        "",
-        `학습 시간: ${formatTime(
-          studySeconds
-        )}`,
-        `자세 이상 횟수: ${postureCount}회`,
-        `졸음 감지 횟수: ${drowsinessCount}회`,
-        "",
-        "감지 기록",
-        ...detectionLogs.map(
-          (item) =>
-            `${item.time} - ${
-              item.type ===
-              "posture"
-                ? "자세 이상"
-                : "졸음 감지"
-            }`
-        ),
-      ].join("\n")
-    );
-
-  const qrUrl =
-    `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${qrData}`;
-
   /* =====================================================
      IDLE
   ===================================================== */
@@ -567,8 +534,8 @@ export default function Page() {
 
             </div>
 
-            <div className="flex items-center gap-1 text-[16px] text-white/50">
-              <Clock3 size={14} />
+            <div className="flex items-center gap-2 text-sm text-white/50">
+              <Clock3 size={16} />
 
               <span>
                 {currentTime}
@@ -807,10 +774,7 @@ export default function Page() {
 
         <div className="relative h-full w-full">
 
-          {/* =================================================
-              상단
-          ================================================= */}
-
+          {/* 상단 */}
           <div className="absolute left-8 right-8 top-7 z-20 flex items-center justify-between">
 
             <div className="flex items-center gap-3">
@@ -845,11 +809,7 @@ export default function Page() {
 
           </div>
 
-          {/* =================================================
-              학습 시간
-              화면 전체 정확히 중앙
-          ================================================= */}
-
+          {/* 학습 시간 - 화면 전체 정확히 중앙 */}
           <div className="absolute inset-0 z-0 flex items-center justify-center">
 
             <div
@@ -867,10 +827,7 @@ export default function Page() {
 
           </div>
 
-          {/* =================================================
-              오른쪽 조명
-          ================================================= */}
-
+          {/* 오른쪽 조명 */}
           <div className="absolute right-8 top-1/2 z-10 w-[310px] -translate-y-1/2">
 
             <div className="rounded-3xl border border-white/10 bg-white/[0.035] p-5 backdrop-blur-sm">
@@ -967,11 +924,7 @@ export default function Page() {
 
           </div>
 
-          {/* =================================================
-              학습 종료
-              전체 화면 하단 중앙
-          ================================================= */}
-
+          {/* 학습 종료 - 전체 화면 하단 중앙 */}
           <button
             type="button"
             onClick={
@@ -982,10 +935,7 @@ export default function Page() {
             학습 종료
           </button>
 
-          {/* =================================================
-              개발자 모드
-          ================================================= */}
-
+          {/* 개발자 모드 */}
           <button
             type="button"
             onClick={() =>
@@ -999,10 +949,7 @@ export default function Page() {
             개발자 모드
           </button>
 
-          {/* =================================================
-              감지 알림
-          ================================================= */}
-
+          {/* 감지 알림 */}
           {lastDetection && (
             <div className="absolute bottom-[95px] left-1/2 z-20 -translate-x-1/2">
 
@@ -1099,7 +1046,7 @@ export default function Page() {
         {/* 결과 */}
         <div className="absolute inset-0 flex items-center justify-center">
 
-          <div className="flex w-full max-w-[900px] items-center justify-center gap-16">
+          <div className="flex w-full max-w-[900px] items-center justify-center">
 
             {/* 학습 시간 */}
             <div className="flex flex-col items-center">
@@ -1150,31 +1097,6 @@ export default function Page() {
                 </div>
 
               </div>
-
-            </div>
-
-            {/* QR */}
-            <div className="flex flex-col items-center">
-
-              <div className="rounded-3xl bg-white p-4">
-
-                <img
-                  src={qrUrl}
-                  alt="학습 결과 QR 코드"
-                  width={220}
-                  height={220}
-                  className="block"
-                />
-
-              </div>
-
-              <p className="mt-4 text-sm font-semibold text-white/50">
-                학습 결과 확인
-              </p>
-
-              <p className="mt-1 text-xs text-white/25">
-                QR 코드를 스캔하면 상세 기록을 확인할 수 있습니다.
-              </p>
 
             </div>
 
