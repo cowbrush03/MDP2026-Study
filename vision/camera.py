@@ -10,6 +10,7 @@
   .env의 CAMERA_SOURCE로 직접 고를 수도 있습니다:
       auto (기본) / usb / picamera
 """
+# 테스트22
 import logging
 import os
 from typing import Any, Optional, Tuple
