@@ -27,6 +27,7 @@ type DetectionType =
 
 type DetectionLog = {
   type: DetectionType;
+  /** 감지 순간의 ISO 8601 날짜·시각 */
   time: string;
 };
 
@@ -66,6 +67,12 @@ export default function Page() {
   const [studySeconds, setStudySeconds] =
     useState(0);
 
+  const [startTime, setStartTime] =
+    useState<string | null>(null);
+
+  const [endTime, setEndTime] =
+    useState<string | null>(null);
+
   const [calibrationSeconds, setCalibrationSeconds] =
     useState(5);
 
@@ -94,6 +101,9 @@ export default function Page() {
     useRef<number | null>(null);
 
   const clockTimerRef =
+    useRef<number | null>(null);
+
+  const startTimeRef =
     useRef<number | null>(null);
 
   /* =====================================================
@@ -220,8 +230,7 @@ export default function Page() {
           calibrationTimerRef.current
         );
 
-        calibrationTimerRef.current =
-          null;
+        calibrationTimerRef.current = null;
       }
 
       return;
@@ -336,6 +345,9 @@ export default function Page() {
 
   const startStudy = () => {
     setStudySeconds(0);
+    setStartTime(null);
+    setEndTime(null);
+    startTimeRef.current = null;
     setDetectionLogs([]);
     setLastDetection(null);
 
@@ -350,6 +362,16 @@ export default function Page() {
   ===================================================== */
 
   const startActualStudy = () => {
+    const startedAt = new Date();
+
+    startTimeRef.current =
+      startedAt.getTime();
+
+    setStartTime(
+      startedAt.toISOString()
+    );
+
+    setEndTime(null);
     setStudySeconds(0);
     setStudyState("studying");
   };
@@ -359,6 +381,24 @@ export default function Page() {
   ===================================================== */
 
   const finishStudy = () => {
+    const endedAt = new Date();
+    const startedAt = startTimeRef.current;
+
+    if (startedAt !== null) {
+      setStudySeconds(
+        Math.max(
+          0,
+          Math.floor(
+            (endedAt.getTime() - startedAt) / 1000
+          )
+        )
+      );
+    }
+
+    setEndTime(
+      endedAt.toISOString()
+    );
+
     if (
       studyTimerRef.current !== null
     ) {
@@ -426,7 +466,7 @@ export default function Page() {
 
     const log: DetectionLog = {
       type,
-      time: formatClock(now),
+      time: now.toISOString(),
     };
 
     setDetectionLogs(
@@ -436,9 +476,14 @@ export default function Page() {
       ]
     );
 
+    /*
+     * 감지 상태 저장
+     * 이 값이 있을 때 빨간 경고 테두리가
+     * 깜빡이면서 표시됨
+     */
     setLastDetection(type);
 
-    // 졸음 감지 시 등받이 + 방석 진동
+    /* 졸음 감지 시 등받이 + 방석 진동 */
     if (
       type === "drowsiness"
     ) {
@@ -451,7 +496,9 @@ export default function Page() {
       );
     }
 
-    // 2.5초 후 경고 종료
+    /*
+     * 2.5초 후 경고 종료
+     */
     window.setTimeout(() => {
       setLastDetection(null);
     }, 2500);
@@ -500,6 +547,35 @@ export default function Page() {
         item.type ===
         "drowsiness"
     ).length;
+
+  // QR 코드 자체에 학습 결과 JSON 전체를 넣는다.
+  // study_date는 실제 학습 시작 시점의 날짜다.
+  const qrPayload = {
+    type: "smart_seat_study_result",
+    version: 1,
+
+    study_date: startTime
+      ? new Date(startTime).toLocaleDateString("sv-SE")
+      : null,
+
+    start_time: startTime,
+    end_time: endTime,
+    total_study_seconds: studySeconds,
+    drowsiness_count: drowsinessCount,
+    posture_warning_count: postureCount,
+
+    detection_logs: detectionLogs.map((item) => ({
+      time: item.time,
+      type: item.type,
+    })),
+  };
+
+  const qrData = encodeURIComponent(
+    JSON.stringify(qrPayload)
+  );
+
+  const qrUrl =
+    `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${qrData}`;
 
   /* =====================================================
      IDLE
@@ -809,7 +885,7 @@ export default function Page() {
 
           </div>
 
-          {/* 학습 시간 - 화면 전체 정확히 중앙 */}
+          {/* 학습 시간 - 화면 중앙 */}
           <div className="absolute inset-0 z-0 flex items-center justify-center">
 
             <div
@@ -924,7 +1000,7 @@ export default function Page() {
 
           </div>
 
-          {/* 학습 종료 - 전체 화면 하단 중앙 */}
+          {/* 학습 종료 */}
           <button
             type="button"
             onClick={
@@ -1046,7 +1122,7 @@ export default function Page() {
         {/* 결과 */}
         <div className="absolute inset-0 flex items-center justify-center">
 
-          <div className="flex w-full max-w-[900px] items-center justify-center">
+          <div className="flex w-full max-w-[900px] items-center justify-center gap-16">
 
             {/* 학습 시간 */}
             <div className="flex flex-col items-center">
@@ -1100,6 +1176,31 @@ export default function Page() {
 
             </div>
 
+            {/* QR */}
+            <div className="flex flex-col items-center">
+
+              <div className="rounded-3xl bg-white p-4">
+
+                <img
+                  src={qrUrl}
+                  alt="학습 결과 QR 코드"
+                  width={300}
+                  height={300}
+                  className="block"
+                />
+
+              </div>
+
+              <p className="mt-4 text-sm font-semibold text-white/50">
+                학습 결과 확인
+              </p>
+
+              <p className="mt-1 text-xs text-white/25">
+                QR 코드를 스캔하면 상세 기록을 확인할 수 있습니다.
+              </p>
+
+            </div>
+
           </div>
 
         </div>
@@ -1108,13 +1209,16 @@ export default function Page() {
         <div className="absolute bottom-7 left-8 right-8 flex items-center justify-between">
 
           <div className="text-xs text-white/25">
-            학습 기록이 생성되었습니다.
+            학습 날짜와 시작·종료 시각, 감지 기록이 QR에 포함되어 있습니다.
           </div>
 
           <button
             type="button"
             onClick={() => {
               setStudySeconds(0);
+              setStartTime(null);
+              setEndTime(null);
+              startTimeRef.current = null;
               setDetectionLogs([]);
               setLastDetection(null);
               setLedOn(true);
