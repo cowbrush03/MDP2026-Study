@@ -21,8 +21,9 @@ logger = logging.getLogger("backend.iot.mock_provider")
 
 class MockDeviceProvider(DeviceProvider):
     """
-    개발용 학습 좌석 디바이스 시뮬레이터.
-    등록된 조명, 진동 모터와 센서의 동작을 PC에서 시뮬레이션합니다.
+    개발 전반부(Mock 모드)를 위한 IoT 디바이스 시뮬레이터.
+    AGENTS.md 팀 정보에 정의된 알람 피에조 부저(액추에이터)와
+    터치 패드, 기상 감지 카메라(센서)의 동작을 시뮬레이션합니다.
 
     Mock 모드에서는 '가상 하드웨어가 즉시 반응한다'고 보고 current_state도 함께 갱신합니다.
     실기기 모드(HardwareDeviceProvider)에서는 라즈베리파이 보고 전까지 current_state를 건드리지 않습니다.
@@ -66,7 +67,7 @@ class MockDeviceProvider(DeviceProvider):
 
         dev = self._devices.get(device_id)
         if dev is None:
-            # 메모리 캐시에 없는 등록 장치도 DB 정보를 기준으로 제어한다.
+            # 메모리 캐시에 없는 디바이스(레거시 팀 데이터 등)도 DB 기준으로 제어한다
             dev = dict(target)
             self._devices[device_id] = dev
 
@@ -100,7 +101,7 @@ class MockDeviceProvider(DeviceProvider):
         센서의 최신 측정값을 시뮬레이션합니다.
 
         **슬롯 ID가 아니라 `kind`를 보고** 흉내낼 값을 정합니다. 그래야 팀이 어느 슬롯에
-        무엇을 꽂아도 Mock 모드가 같은 센서 보고 형식으로 동작합니다.
+        무엇을 꽂아도 Mock 모드가 동작합니다 (부록F 3-2절의 보고 형식을 따릅니다).
         """
         dev = self._devices.get(device_id)
         if not dev:

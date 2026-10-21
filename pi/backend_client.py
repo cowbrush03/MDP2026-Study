@@ -7,7 +7,6 @@
   폴링  GET  /api/v1/devices/desired-states
   보고  POST /api/v1/devices/states
 """
-# 테스트
 import logging
 import os
 from datetime import datetime, timezone
