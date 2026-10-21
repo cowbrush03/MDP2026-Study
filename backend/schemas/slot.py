@@ -1,5 +1,5 @@
 """
-AI 스마트 학습 좌석의 슬롯 API 스키마.
+플랫폼 키트 슬롯 API 스키마 (docs/부록F-IoT-개발-플랫폼-키트-규약.md 5장)
 
 슬롯 ID는 sensor_01~sensor_10 / actuator_01~actuator_10 으로 고정되어 있고,
 부품의 '의미'는 아래 메타데이터로만 표현됩니다 — 백엔드 코드는 의미를 모릅니다.
@@ -15,7 +15,7 @@ class SlotMetadataUpdate(BaseModel):
     label: Optional[str] = Field(default=None, max_length=100, description="화면에 보이는 이름")
     kind: Optional[str] = Field(
         default=None, max_length=30,
-        description="분류 (vibrator/rgb_led/relay/touch …)",
+        description="분류 (buzzer/servo/led/relay/temperature/button …)",
     )
     unit: Optional[str] = Field(default=None, max_length=20, description="센서 단위 (°C, kg, cm)")
     control_type: Optional[str] = Field(
@@ -70,7 +70,7 @@ class StateReportRequest(BaseModel):
 
 
 class RuleUpsertRequest(BaseModel):
-    """학습 좌석 자동화 규칙 생성/수정."""
+    """자동화 규칙 생성/수정 (부록F 7장)."""
     name: str = Field(..., max_length=100)
     definition: Dict[str, Any] = Field(
         ...,
@@ -81,19 +81,19 @@ class RuleUpsertRequest(BaseModel):
 
 
 class TimerRequest(BaseModel):
-    """POST /api/timers — N초 뒤에 액션 하나를 한 번 실행."""
+    """POST /api/timers — N초 뒤에 액션 하나를 딱 한 번 실행 (부록F 9-3절)."""
 
     seconds: float = Field(..., ge=0, le=86400, description="몇 초 뒤에 실행할지 (최대 24시간)")
     action: Dict[str, Any] = Field(
         ...,
-        description='실행할 액션. 예: {"action":"notify","message":"자세를 바로잡아 주세요."} 또는 '
+        description='실행할 액션. 예: {"action":"notify","message":"기상 확인!"} 또는 '
                     '{"action":"set_actuator","slot_id":"actuator_01","state":"off"}',
     )
     label: Optional[str] = Field(None, max_length=100, description="로그·알림에 표시할 이름")
 
 
 class DetectorReport(BaseModel):
-    """비전 클라이언트가 신고하는 검출기 정보."""
+    """비전 클라이언트가 신고하는 검출기 하나 (부록F 10장)."""
 
     name: str = Field(..., max_length=40, description="검출기 이름 (objects, hands_rps …)")
     labels: List[str] = Field(default_factory=list, description="이 검출기가 내보내는 라벨")
@@ -109,7 +109,7 @@ class DetectorReportRequest(BaseModel):
 
 
 class VisionConfigUpdate(BaseModel):
-    """PUT /api/v1/vision/config — 비전 감지 설정을 갱신합니다."""
+    """PUT /api/v1/vision/config — 감지 대상을 코드가 아니라 설정으로 바꿉니다 (부록F 10장)."""
 
     object_labels: Optional[List[str]] = Field(
         default=None,

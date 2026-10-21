@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
         logger.info("Database initialized successfully at server startup.")
     except Exception as exc:
         logger.warning(
-            "DB 초기화에 실패했습니다. 실시간 감지와 장치 제어는 계속 동작하지만 "
+            "DB 초기화에 실패했습니다. 알람·미션·대시보드는 계속 동작하지만 "
             f"기록(제어 이력/센서 이력/비전 이벤트)은 저장되지 않습니다: {exc}"
         )
         logger.warning(
@@ -64,7 +64,8 @@ async def lifespan(app: FastAPI):
             "현재 DB 상태는 GET /health 로 확인할 수 있습니다."
         )
 
-    # 학습 좌석 자동화 규칙의 스케줄 트리거 점검 루프
+    # 플랫폼 키트 규칙 엔진의 스케줄 트리거 점검 루프
+    # (알람 예약은 schedule 트리거 규칙으로 저장되므로 서버를 재시작해도 살아 있습니다)
     rule_task = asyncio.create_task(
         rule_engine.run_scheduler(float(os.getenv("RULE_TICK_SECONDS", "20")))
     )
@@ -75,11 +76,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="AI 스마트 학습 좌석 API",
+    title="IoT 개발 플랫폼 키트 API",
     version="2.0.0",
     description=(
-        "착석·졸음·자세 이벤트를 저장하고 학습 좌석의 조명과 진동 장치를 중계합니다. "
-        "센서·액추에이터 상태와 자동화 규칙도 함께 관리합니다."
+        "4개 팀이 공통으로 쓰는 IoT 플랫폼 키트 백엔드. "
+        "센서·액추에이터 슬롯 20개를 중계하고, 자동화 규칙을 실행합니다. "
+        "시나리오(게임·미션) 로직은 프론트엔드가 맡습니다 — docs/부록F 참고."
     ),
     lifespan=lifespan,
 )
@@ -146,7 +148,7 @@ def _default_error_code(status_code: int) -> str:
 app.include_router(devices_router)
 app.include_router(vision_router)
 app.include_router(logs_router)
-app.include_router(slots_router)   # 학습 좌석 슬롯·배치 통신·규칙
+app.include_router(slots_router)   # 플랫폼 키트 (슬롯·배치 통신·규칙)
 
 
 @app.get("/health")
@@ -165,7 +167,7 @@ async def health_check() -> Dict[str, Any]:
 async def root() -> Dict[str, Any]:
     """루트 안내 엔드포인트"""
     return {
-        "message": "AI Smart Study Seat backend is active.",
+        "message": "Smart IoT & Vision Control Backend is active.",
         "docs_url": "/docs",
         "health_url": "/health",
     }

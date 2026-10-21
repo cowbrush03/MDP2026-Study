@@ -2,11 +2,11 @@
 디바이스 기본 정의 — Mock/Hardware Provider가 공유하는 단일 출처.
 
 DB가 비어 있거나 연결되지 않았을 때 사용하는 메모리 폴백 상태이며,
-`devices` 테이블의 id/role과 일치해야 합니다.
+`devices` 테이블의 id/role과 100% 일치해야 합니다 (db/init.sql 시드 참고).
 
-학습 좌석 슬롯 20개 (sensor_01~10 / actuator_01~10)만 들어 있습니다.
-- 기본값은 enabled=False이며 Pi 등록 또는 대시보드 설정으로 켭니다.
-- 실제 부품 정보는 Pi가 등록한 슬롯 메타데이터로 관리합니다.
+플랫폼 키트 슬롯 20개 (sensor_01~10 / actuator_01~10)만 들어 있습니다.
+- 기본값은 enabled=False. 팀이 pi의 register 또는 대시보드 설정으로 켭니다.
+- 백엔드는 슬롯에 무엇이 꽂혀 있는지 모릅니다 (부록F 2장).
 """
 from datetime import datetime, timezone
 from typing import Any, Dict
@@ -41,7 +41,7 @@ def _slot_entry(slot_id: str, role: str, index: int, now_iso: str) -> Dict[str, 
 
 
 def build_slot_registry(now_iso: str = None) -> Dict[str, Dict[str, Any]]:
-    """학습 좌석 슬롯 20개를 만듭니다 (전부 enabled=False)."""
+    """플랫폼 키트 슬롯 20개를 만듭니다 (전부 enabled=False)."""
     now_iso = now_iso or datetime.now(timezone.utc).isoformat()
     registry: Dict[str, Dict[str, Any]] = {}
     for index in range(1, SLOT_COUNT + 1):
