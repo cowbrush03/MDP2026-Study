@@ -49,8 +49,7 @@ async def receive_vision_event(
     Windows PC 웹캠 영상인식 클라이언트(YOLO / MediaPipe)가 감지한 이벤트를 수신합니다.
     이벤트를 DB에 저장하고 WebSocket으로 대시보드에 실시간 전달한 뒤, 자동화 규칙에 넘깁니다.
 
-    **무엇을 감지했는지에 대한 판단은 하지 않습니다.** 승패·성공 여부 같은 시나리오 판정은
-    프론트엔드가 이 브로드캐스트를 받아서 처리합니다 (docs/부록F 9-2절).
+    자세와 졸음의 판정 결과는 Vision이 만들고, 백엔드는 결과를 그대로 저장·중계합니다.
 
     `extra`는 라벨 하나로 표현하기 어려운 값(좌석 번호·측정 점수 등)을 함께 보내는 곳입니다.
     **실시간 중계로만 가고 DB에는 저장되지 않습니다** — 나중에 다시 볼 이력은 `label`로 남기세요.
@@ -68,7 +67,7 @@ async def receive_vision_event(
     # 2. WebSocket 실시간 브로드캐스트 (비전 이벤트)
     now_iso = datetime.now(timezone.utc).isoformat()
     # `extra`는 여기까지만 옵니다 — DB에는 저장하지 않고 화면으로 바로 넘깁니다.
-    # 시나리오 판정은 프론트엔드가 하므로 '지금 값'이 필요하고, 이력은 라벨로 남습니다.
+    # 화면에는 상세한 현재 값이 필요하고, 장기 이력은 요약 라벨로 남습니다.
     await ws_manager.broadcast({
         "type": "vision_event",
         "id": inserted_id,
@@ -81,7 +80,7 @@ async def receive_vision_event(
         "created_at": now_iso,
     })
 
-    # 3. 플랫폼 키트 자동화 규칙 연계 (vision_label 트리거)
+    # 3. 학습 좌석 자동화 규칙 연계 (vision_label 트리거)
     try:
         await rule_engine.on_vision_event(
             label=payload.label,
@@ -122,7 +121,7 @@ async def list_recent_vision_events(
 
 
 # ==============================================================================
-# 감지 설정 (부록F 10장) — vision이 '무엇을 찾을지'를 코드가 아니라 여기서 받아 갑니다
+# 감지 설정 — Vision이 실행 설정을 백엔드에서 조회할 수 있습니다.
 # ==============================================================================
 
 @router.get(

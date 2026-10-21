@@ -1,941 +1,1295 @@
-// frontend/app/page.tsx
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  Bell,
-  CheckCircle2,
-  ChevronRight,
-  Cpu,
-  Grid2X2,
+  Clock3,
   Lightbulb,
-  Radio,
-  Settings2,
-  ShieldCheck,
-  Terminal,
+  Play,
+  Settings,
+  Sparkles,
+  UserRound,
   Wifi,
   WifiOff,
   X,
-  Zap,
 } from "lucide-react";
-import Link from "next/link";
-import React from "react";
 
-import SlotGrid from "@/components/kit/SlotGrid";
-import VisionLogCard from "@/components/kit/VisionLogCard";
-import { useScenario } from "@/lib/scenario";
+import { useScenario } from "../lib/scenario";
 
-// =============================================================================
-// Environment
-// =============================================================================
+type StudyState =
+  | "idle"
+  | "calibrating"
+  | "studying"
+  | "finished";
 
-const TEAM_NAME =
-  process.env.NEXT_PUBLIC_TEAM_NAME || "우리 팀 IoT 시스템";
+type DetectionType =
+  | "posture"
+  | "drowsiness";
 
-const TEAM_TAGLINE =
-  process.env.NEXT_PUBLIC_TEAM_TAGLINE ||
-  "IoT 기반 실시간 좌석 관리 및 학습환경 최적화 시스템";
-
-// =============================================================================
-// Types
-// =============================================================================
-
-type IconType = React.ElementType;
-
-type NavItem = {
-  label: string;
-  icon: IconType;
-  href: string;
+type DetectionLog = {
+  type: DetectionType;
+  time: string;
 };
 
-// =============================================================================
-// Navigation
-// =============================================================================
+const formatTime = (seconds: number) => {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
 
-const NAV_ITEMS: NavItem[] = [
-  {
-    label: "Overview",
-    icon: Activity,
-    href: "#overview",
-  },
-  {
-    label: "Seat Grid",
-    icon: Grid2X2,
-    href: "#seats",
-  },
-  {
-    label: "Environment",
-    icon: Lightbulb,
-    href: "#environment",
-  },
-  {
-    label: "System",
-    icon: Cpu,
-    href: "#system",
-  },
-];
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(
+    2,
+    "0"
+  )}:${String(s).padStart(2, "0")}`;
+};
 
-// =============================================================================
-// Notice Styles
-// =============================================================================
+const formatClock = (date: Date) => {
+  return date.toLocaleTimeString("ko-KR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+};
 
-const NOTICE_STYLES = {
-  info: {
-    container: "border-slate-200 bg-slate-50 text-slate-700",
-    icon: "text-slate-500",
-  },
-  success: {
-    container: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    icon: "text-emerald-600",
-  },
-  warn: {
-    container: "border-amber-200 bg-amber-50 text-amber-700",
-    icon: "text-amber-600",
-  },
-  alert: {
-    container: "border-rose-200 bg-rose-50 text-rose-700",
-    icon: "text-rose-600",
-  },
-} as const;
+export default function Page() {
+  const {
+    connected,
+    setActuator,
+    onVision,
+  } = useScenario();
 
-// =============================================================================
-// Shared UI
-// =============================================================================
+  const [studyState, setStudyState] =
+    useState<StudyState>("idle");
 
-function ConnectionStatus({
-  connected,
-  compact = false,
-}: {
-  connected: boolean;
-  compact?: boolean;
-}) {
-  return (
-    <div
-      className={`inline-flex items-center gap-2 rounded-full border ${
-        compact ? "px-3 py-1.5" : "px-3.5 py-2"
-      } ${
-        connected
-          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-          : "border-amber-200 bg-amber-50 text-amber-700"
-      }`}
-    >
-      {connected ? (
-        <Wifi
-          size={compact ? 14 : 15}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
-      ) : (
-        <WifiOff
-          size={compact ? 14 : 15}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
-      )}
+  const [currentTime, setCurrentTime] =
+    useState("");
 
-      <span className={compact ? "text-xs font-medium" : "text-sm font-medium"}>
-        {connected ? "실시간 연결됨" : "연결 대기 중"}
-      </span>
-    </div>
-  );
-}
+  const [studySeconds, setStudySeconds] =
+    useState(0);
 
-function SectionHeader({
-  icon: Icon,
-  title,
-  description,
-  right,
-}: {
-  icon: IconType;
-  title: string;
-  description?: string;
-  right?: React.ReactNode;
-}) {
-  return (
-    <div className="mb-4 flex items-center justify-between gap-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600">
-          <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-        </div>
+  const [calibrationSeconds, setCalibrationSeconds] =
+    useState(5);
 
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold tracking-tight text-slate-900">
-            {title}
-          </h2>
+  const [ledOn, setLedOn] =
+    useState(true);
 
-          {description && (
-            <p className="mt-0.5 truncate text-xs leading-5 text-slate-500">
-              {description}
-            </p>
-          )}
-        </div>
-      </div>
+  const [brightness, setBrightness] =
+    useState(80);
 
-      {right}
-    </div>
-  );
-}
+  const [developerMode, setDeveloperMode] =
+    useState(false);
 
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-  description,
-  accent = "default",
-}: {
-  icon: IconType;
-  label: string;
-  value: string;
-  description: string;
-  accent?: "default" | "success" | "warning";
-}) {
-  const valueClass =
-    accent === "success"
-      ? "text-emerald-600"
-      : accent === "warning"
-        ? "text-amber-600"
-        : "text-slate-900";
+  const [detectionLogs, setDetectionLogs] =
+    useState<DetectionLog[]>([]);
 
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-slate-500">{label}</p>
+  const [showDeveloperModal, setShowDeveloperModal] =
+    useState(false);
 
-          <p
-            className={`mt-2 text-xl font-semibold tracking-tight ${valueClass}`}
-          >
-            {value}
-          </p>
+  const [lastDetection, setLastDetection] =
+    useState<DetectionType | "both" | null>(null);
 
-          <p className="mt-1 text-xs leading-5 text-slate-400">
-            {description}
-          </p>
-        </div>
+  const studyTimerRef =
+    useRef<number | null>(null);
 
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-500">
-          <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
-        </div>
-      </div>
-    </div>
-  );
-}
+  const calibrationTimerRef =
+    useRef<number | null>(null);
 
-function SystemRow({
-  icon: Icon,
-  label,
-  value,
-  valueClassName = "text-slate-700",
-}: {
-  icon: IconType;
-  label: string;
-  value: string;
-  valueClassName?: string;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-b-0">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <Icon
-          size={15}
-          className="shrink-0 text-slate-400"
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+  const clockTimerRef =
+    useRef<number | null>(null);
 
-        <span className="truncate text-sm text-slate-500">{label}</span>
-      </div>
+  /* =====================================================
+     현재 시간
+  ===================================================== */
 
-      <span
-        className={`shrink-0 text-sm font-medium ${valueClassName}`}
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
+  useEffect(() => {
+    const updateClock = () => {
+      setCurrentTime(
+        formatClock(new Date())
+      );
+    };
 
-// =============================================================================
-// Smart Environment Summary
-// =============================================================================
+    updateClock();
 
-function EnvironmentSummary({
-  sensorCount,
-  actuatorCount,
-  connected,
-}: {
-  sensorCount: number;
-  actuatorCount: number;
-  connected: boolean;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-50 text-slate-600">
-              <Lightbulb
-                size={18}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-            </div>
+    clockTimerRef.current =
+      window.setInterval(
+        updateClock,
+        1000
+      );
 
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Smart Learning Environment
-              </h3>
+    return () => {
+      if (
+        clockTimerRef.current !== null
+      ) {
+        window.clearInterval(
+          clockTimerRef.current
+        );
+      }
+    };
+  }, []);
 
-              <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                학습공간의 IoT 상태와 환경을 통합 관리합니다.
-              </p>
-            </div>
-          </div>
-        </div>
+  /* =====================================================
+     비전 감지
+  ===================================================== */
 
-        <ConnectionStatus connected={connected} compact />
-      </div>
+  useEffect(() => {
+    if (!onVision) return;
 
-      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Sensor
-            </span>
+    const unsubscribe = onVision(
+      null,
+      (data) => {
+        if (!data) return;
 
-            <Activity
-              size={16}
-              className="text-slate-400"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </div>
+        const type =
+          data.event_type ||
+          data.label;
 
-          <p className="mt-3 text-lg font-semibold tracking-tight text-slate-900">
-            {sensorCount}
-          </p>
+        if (type === "posture") {
+          handleDetection("posture");
+        }
 
-          <p className="mt-1 text-xs text-slate-400">
-            연결된 센서
-          </p>
-        </div>
+        if (type === "drowsiness") {
+          handleDetection("drowsiness");
+        }
 
-        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Actuator
-            </span>
+        if (type === "both") {
+          handleDetection("posture");
+          handleDetection("drowsiness");
+        }
+      }
+    );
 
-            <Zap
-              size={16}
-              className="text-slate-400"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </div>
+    return () => {
+      if (
+        typeof unsubscribe ===
+        "function"
+      ) {
+        unsubscribe();
+      }
+    };
+  }, [onVision]);
 
-          <p className="mt-3 text-lg font-semibold tracking-tight text-slate-900">
-            {actuatorCount}
-          </p>
+  /* =====================================================
+     학습 타이머
+  ===================================================== */
 
-          <p className="mt-1 text-xs text-slate-400">
-            연결된 액추에이터
-          </p>
-        </div>
+  useEffect(() => {
+    if (studyState !== "studying") {
+      if (
+        studyTimerRef.current !== null
+      ) {
+        window.clearInterval(
+          studyTimerRef.current
+        );
 
-        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Control
-            </span>
+        studyTimerRef.current = null;
+      }
 
-            <Radio
-              size={16}
-              className="text-slate-400"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </div>
+      return;
+    }
 
-          <p className="mt-3 text-lg font-semibold tracking-tight text-slate-900">
-            Real-time
-          </p>
+    studyTimerRef.current =
+      window.setInterval(() => {
+        setStudySeconds(
+          (prev) => prev + 1
+        );
+      }, 1000);
 
-          <p className="mt-1 text-xs text-slate-400">
-            WebSocket 상태 동기화
-          </p>
-        </div>
-      </div>
+    return () => {
+      if (
+        studyTimerRef.current !== null
+      ) {
+        window.clearInterval(
+          studyTimerRef.current
+        );
 
-      <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-4">
-        {connected ? (
-          <CheckCircle2
-            size={15}
-            className="shrink-0 text-emerald-500"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-        ) : (
-          <WifiOff
-            size={15}
-            className="shrink-0 text-amber-500"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-        )}
+        studyTimerRef.current = null;
+      }
+    };
+  }, [studyState]);
 
-        <p className="text-xs text-slate-500">
-          {connected
-            ? "IoT 플랫폼과 실시간으로 연결되어 있습니다."
-            : "백엔드 서버와의 연결을 기다리고 있습니다."}
-        </p>
-      </div>
-    </div>
-  );
-}
+  /* =====================================================
+     자세 기준 설정 5초
+  ===================================================== */
 
-// =============================================================================
-// Notifications
-// =============================================================================
+  useEffect(() => {
+    if (studyState !== "calibrating") {
+      if (
+        calibrationTimerRef.current !==
+        null
+      ) {
+        window.clearInterval(
+          calibrationTimerRef.current
+        );
 
-function NotificationList({
-  notices,
-  dismissNotice,
-}: {
-  notices: Array<{
-    id: number;
-    level: "info" | "warn" | "alert" | "success";
-    message: string;
-  }>;
-  dismissNotice: (id: number) => void;
-}) {
-  if (notices.length === 0) return null;
+        calibrationTimerRef.current =
+          null;
+      }
 
-  return (
-    <section aria-label="시스템 알림">
-      <div className="mb-3 flex items-center gap-2">
-        <Bell
-          size={16}
-          className="text-slate-500"
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+      return;
+    }
 
-        <h2 className="text-sm font-semibold text-slate-900">
-          최근 알림
-        </h2>
+    setCalibrationSeconds(5);
 
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
-          {notices.length}
-        </span>
-      </div>
+    calibrationTimerRef.current =
+      window.setInterval(() => {
+        setCalibrationSeconds(
+          (prev) => {
+            if (prev <= 1) {
+              if (
+                calibrationTimerRef.current !==
+                null
+              ) {
+                window.clearInterval(
+                  calibrationTimerRef.current
+                );
 
-      <div className="space-y-2">
-        {notices.map((notice) => {
-          const style =
-            NOTICE_STYLES[notice.level] ?? NOTICE_STYLES.info;
+                calibrationTimerRef.current =
+                  null;
+              }
 
-          return (
-            <div
-              key={notice.id}
-              className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 ${style.container}`}
-            >
-              <div className="flex min-w-0 items-start gap-2.5">
-                <Bell
-                  size={15}
-                  className={`mt-0.5 shrink-0 ${style.icon}`}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
+              startActualStudy();
 
-                <p className="text-sm leading-5">
-                  {notice.message}
+              return 0;
+            }
+
+            return prev - 1;
+          }
+        );
+      }, 1000);
+
+    return () => {
+      if (
+        calibrationTimerRef.current !==
+        null
+      ) {
+        window.clearInterval(
+          calibrationTimerRef.current
+        );
+
+        calibrationTimerRef.current = null;
+      }
+    };
+  }, [studyState]);
+
+  /* =====================================================
+     LED 제어
+  ===================================================== */
+
+  const controlLed = (
+    on: boolean,
+    level = brightness
+  ) => {
+    try {
+      void setActuator(
+        "actuator_01",
+        on ? "on" : "off",
+        {
+          brightness: level,
+        }
+      );
+    } catch (error) {
+      console.error(
+        "LED control error:",
+        error
+      );
+    }
+  };
+
+  /* =====================================================
+     진동 제어
+  ===================================================== */
+
+  const controlVibration = (
+    target: "back" | "cushion",
+    duration = 1200
+  ) => {
+    try {
+      if (target === "back") {
+        void setActuator(
+          "actuator_02",
+          "on",
+          {
+            duration,
+          }
+        );
+      }
+
+      if (target === "cushion") {
+        void setActuator(
+          "actuator_03",
+          "on",
+          {
+            duration,
+          }
+        );
+      }
+    } catch (error) {
+      console.error(
+        "Vibration control error:",
+        error
+      );
+    }
+  };
+
+  /* =====================================================
+     학습 시작
+  ===================================================== */
+
+  const startStudy = () => {
+    setStudySeconds(0);
+    setDetectionLogs([]);
+    setLastDetection(null);
+
+    setLedOn(true);
+    controlLed(true, brightness);
+
+    setStudyState("calibrating");
+  };
+
+  /* =====================================================
+     실제 학습 시작
+  ===================================================== */
+
+  const startActualStudy = () => {
+    setStudySeconds(0);
+    setStudyState("studying");
+  };
+
+  /* =====================================================
+     학습 종료
+  ===================================================== */
+
+  const finishStudy = () => {
+    if (
+      studyTimerRef.current !== null
+    ) {
+      window.clearInterval(
+        studyTimerRef.current
+      );
+
+      studyTimerRef.current = null;
+    }
+
+    setLedOn(false);
+    controlLed(false);
+
+    setLastDetection(null);
+
+    setStudyState("finished");
+  };
+
+  /* =====================================================
+     LED ON / OFF
+  ===================================================== */
+
+  const toggleLed = () => {
+    const next = !ledOn;
+
+    setLedOn(next);
+
+    controlLed(
+      next,
+      brightness
+    );
+  };
+
+  /* =====================================================
+     밝기 조절
+  ===================================================== */
+
+  const changeBrightness = (
+    value: number
+  ) => {
+    setBrightness(value);
+
+    if (ledOn) {
+      controlLed(
+        true,
+        value
+      );
+    }
+  };
+
+  /* =====================================================
+     감지 처리
+  ===================================================== */
+
+  function handleDetection(
+    type: DetectionType
+  ) {
+    if (
+      studyState !== "studying"
+    ) {
+      return;
+    }
+
+    const now = new Date();
+
+    const log: DetectionLog = {
+      type,
+      time: formatClock(now),
+    };
+
+    setDetectionLogs(
+      (prev) => [
+        ...prev,
+        log,
+      ]
+    );
+
+    setLastDetection(type);
+
+    // 졸음 감지 시 등받이 + 방석 진동
+    if (
+      type === "drowsiness"
+    ) {
+      controlVibration(
+        "back"
+      );
+
+      controlVibration(
+        "cushion"
+      );
+    }
+
+    // 2.5초 후 경고 종료
+    window.setTimeout(() => {
+      setLastDetection(null);
+    }, 2500);
+  }
+
+  /* =====================================================
+     개발자 테스트
+  ===================================================== */
+
+  const testPosture = () => {
+    handleDetection(
+      "posture"
+    );
+  };
+
+  const testDrowsiness = () => {
+    handleDetection(
+      "drowsiness"
+    );
+  };
+
+  const testBoth = () => {
+    handleDetection(
+      "posture"
+    );
+
+    handleDetection(
+      "drowsiness"
+    );
+  };
+
+  /* =====================================================
+     결과 통계
+  ===================================================== */
+
+  const postureCount =
+    detectionLogs.filter(
+      (item) =>
+        item.type ===
+        "posture"
+    ).length;
+
+  const drowsinessCount =
+    detectionLogs.filter(
+      (item) =>
+        item.type ===
+        "drowsiness"
+    ).length;
+
+  /* =====================================================
+     IDLE
+  ===================================================== */
+
+  if (
+    studyState === "idle"
+  ) {
+    return (
+      <main className="fixed inset-0 overflow-hidden bg-[#080b10] text-white">
+
+        <div className="relative h-full w-full">
+
+          {/* 상단 */}
+          <div className="absolute left-8 right-8 top-7 flex items-center justify-between">
+
+            <div className="flex items-center gap-3">
+
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06]">
+                <Sparkles size={21} />
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-white/50">
+                  SMART SEAT
+                </p>
+
+                <p className="text-lg font-bold">
+                  스마트 좌석
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => dismissNotice(notice.id)}
-                aria-label="알림 닫기"
-                className="shrink-0 rounded-md p-1 text-current opacity-60 transition-opacity hover:bg-black/5 hover:opacity-100"
-              >
-                <X
-                  size={15}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-// =============================================================================
-// Main Page
-// =============================================================================
-
-export default function TeamDashboardPage() {
-  const {
-    slots,
-    connected,
-    notices,
-    dismissNotice,
-    setActuator,
-  } = useScenario();
-
-  const sensorCount = slots.filter(
-    (slot) => slot.role !== "actuator",
-  ).length;
-
-  const actuatorCount = slots.filter(
-    (slot) => slot.role === "actuator",
-  ).length;
-
-  return (
-    <main className="min-h-screen bg-[#f8fafc] text-slate-900">
-      {/* =====================================================================
-          Header
-          ===================================================================== */}
-
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          {/* Brand */}
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
-              <Grid2X2
-                size={17}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
             </div>
 
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-slate-900">
-                Smart Learning Space
-              </p>
+            <div className="flex items-center gap-2 text-sm text-white/50">
+              <Clock3 size={16} />
 
-              <p className="hidden truncate text-xs text-slate-400 sm:block">
-                Integrated Management Dashboard
-              </p>
+              <span>
+                {currentTime}
+              </span>
             </div>
+
           </div>
 
-          {/* Navigation */}
-          <nav
-            aria-label="주요 메뉴"
-            className="hidden items-center gap-1 md:flex"
-          >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
+          {/* 중앙 */}
+          <div className="absolute inset-0 flex items-center justify-center">
 
-              return (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    item.href === "#overview"
-                      ? "bg-slate-100 text-slate-900"
-                      : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
-                >
-                  <Icon
-                    size={15}
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
+            <div className="flex flex-col items-center text-center">
 
-                  <span>{item.label}</span>
-                </a>
-              );
-            })}
-          </nav>
+              <div className="mb-8 flex h-24 w-24 items-center justify-center rounded-[28px] bg-white/[0.06]">
+                <UserRound
+                  size={46}
+                  strokeWidth={1.5}
+                />
+              </div>
 
-          {/* Header Actions */}
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden sm:block">
-              <ConnectionStatus connected={connected} compact />
+              <p className="mb-3 text-sm font-semibold tracking-[0.2em] text-white/40">
+                SMART STUDY
+              </p>
+
+              <h1 className="text-[54px] font-black tracking-[-0.04em]">
+                학습을 시작해보세요
+              </h1>
+
+              <p className="mt-5 text-lg text-white/40">
+                편안한 자세를 유지하고 집중해서 학습해보세요.
+              </p>
+
+              <button
+                type="button"
+                onClick={
+                  startStudy
+                }
+                className="mt-10 flex h-[76px] min-w-[310px] items-center justify-center gap-3 rounded-2xl bg-white px-10 text-xl font-bold text-black transition hover:bg-white/90 active:scale-[0.98]"
+              >
+                <Play
+                  size={23}
+                  fill="currentColor"
+                />
+
+                학습 시작
+              </button>
+
+            </div>
+
+          </div>
+
+          {/* 하단 */}
+          <div className="absolute bottom-7 left-8 right-8 flex items-center justify-between">
+
+            <div className="flex items-center gap-2 text-xs text-white/30">
+
+              {connected ? (
+                <>
+                  <Wifi size={14} />
+                  시스템 연결됨
+                </>
+              ) : (
+                <>
+                  <WifiOff size={14} />
+                  오프라인 모드
+                </>
+              )}
+
             </div>
 
             <button
               type="button"
-              aria-label="알림"
-              className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              onClick={() =>
+                setShowDeveloperModal(
+                  true
+                )
+              }
+              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-white/40 transition hover:bg-white/[0.08] hover:text-white/70"
             >
-              <Bell
-                size={17}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-
-              {notices.length > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-rose-500"
-                />
-              )}
+              <Settings size={14} />
+              개발자 모드
             </button>
 
-            <Link
-              href="/kit"
-              aria-label="하드웨어 및 규칙 설정"
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-            >
-              <Settings2
-                size={17}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-            </Link>
           </div>
+
         </div>
 
-        {/* Mobile Navigation */}
-        <nav
-          aria-label="모바일 주요 메뉴"
-          className="border-t border-slate-100 md:hidden"
-        >
-          <div className="mx-auto flex max-w-[1440px] gap-1 overflow-x-auto px-4 py-2 sm:px-6">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-                >
-                  <Icon
-                    size={14}
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-
-                  {item.label}
-                </a>
-              );
-            })}
-          </div>
-        </nav>
-      </header>
-
-      {/* =====================================================================
-          Main Content
-          ===================================================================== */}
-
-      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        {/* ===================================================================
-            Overview / 3-second area
-            =================================================================== */}
-
-        <section
-          id="overview"
-          className="scroll-mt-24"
-        >
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-            <div className="min-w-0">
-              <div className="mb-2 flex items-center gap-2">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    connected
-                      ? "bg-emerald-500"
-                      : "bg-amber-500"
-                  }`}
-                  aria-hidden="true"
-                />
-
-                <span className="text-xs font-medium text-slate-500">
-                  {connected ? "LIVE SYSTEM" : "SYSTEM OFFLINE"}
-                </span>
-              </div>
-
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">
-                {TEAM_NAME}
-              </h1>
-
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-                {TEAM_TAGLINE}
-              </p>
-            </div>
-
-            <div className="sm:hidden">
-              <ConnectionStatus connected={connected} />
-            </div>
-
-            <div className="hidden sm:block">
-              <ConnectionStatus connected={connected} />
-            </div>
-          </div>
-
-          {/* Key Metrics */}
-          <div className="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <MetricCard
-              icon={Grid2X2}
-              label="연결된 슬롯"
-              value={`${slots.length}`}
-              description="현재 시스템에 등록된 슬롯"
-            />
-
-            <MetricCard
-              icon={Activity}
-              label="센서"
-              value={`${sensorCount}`}
-              description="현재 연결된 센서"
-            />
-
-            <MetricCard
-              icon={Zap}
-              label="액추에이터"
-              value={`${actuatorCount}`}
-              description="현재 연결된 장치"
-            />
-
-            <MetricCard
-              icon={Radio}
-              label="시스템 상태"
-              value={connected ? "Online" : "Offline"}
-              description="실시간 WebSocket 연결"
-              accent={connected ? "success" : "warning"}
-            />
-          </div>
-        </section>
-
-        {/* ===================================================================
-            Notifications
-            =================================================================== */}
-
-        {notices.length > 0 && (
-          <section className="mt-6">
-            <NotificationList
-              notices={notices}
-              dismissNotice={dismissNotice}
-            />
-          </section>
+        {showDeveloperModal && (
+          <DeveloperModal
+            developerMode={
+              developerMode
+            }
+            setDeveloperMode={
+              setDeveloperMode
+            }
+            onClose={() =>
+              setShowDeveloperModal(
+                false
+              )
+            }
+            onPosture={
+              testPosture
+            }
+            onDrowsiness={
+              testDrowsiness
+            }
+            onBoth={
+              testBoth
+            }
+            studyState={
+              studyState
+            }
+          />
         )}
 
-        {/* ===================================================================
-            Seat & Hardware — 핵심 콘텐츠
-            =================================================================== */}
+      </main>
+    );
+  }
 
-        <section
-          id="seats"
-          className="mt-10 scroll-mt-24"
-        >
-          <SectionHeader
-            icon={Grid2X2}
-            title="Seat & Hardware"
-            description="현재 연결된 센서와 액추에이터의 실시간 상태"
-            right={
-              <div className="hidden items-center gap-3 sm:flex">
-                <span className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                    aria-hidden="true"
-                  />
-                  Online
-                </span>
+  /* =====================================================
+     CALIBRATING
+  ===================================================== */
 
-                <span className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-slate-300"
-                    aria-hidden="true"
-                  />
-                  Offline
-                </span>
+  if (
+    studyState ===
+    "calibrating"
+  ) {
+    return (
+      <main className="fixed inset-0 overflow-hidden bg-[#080b10] text-white">
+
+        <div className="relative h-full w-full">
+
+          {/* 상단 */}
+          <div className="absolute left-8 right-8 top-7 flex items-center justify-between">
+
+            <div className="flex items-center gap-3">
+
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06]">
+                <Sparkles size={21} />
               </div>
+
+              <div>
+                <p className="text-sm font-semibold text-white/50">
+                  SMART SEAT
+                </p>
+
+                <p className="text-lg font-bold">
+                  스마트 좌석
+                </p>
+              </div>
+
+            </div>
+
+            <div className="flex items-center gap-2 text-sm text-white/50">
+
+              <Clock3 size={16} />
+
+              <span>
+                {currentTime}
+              </span>
+
+            </div>
+
+          </div>
+
+          {/* 기준 자세 */}
+          <div className="absolute inset-0 flex items-center justify-center">
+
+            <div className="flex flex-col items-center text-center">
+
+              <div className="mb-7 text-[120px] font-black leading-none tracking-[-0.06em]">
+                {calibrationSeconds}
+              </div>
+
+              <h1 className="text-[38px] font-black">
+                편안한 자세를 잡아주세요
+              </h1>
+
+              <p className="mt-4 text-lg text-white/40">
+                현재 자세를 기준 자세로 설정합니다.
+              </p>
+
+              <div className="mt-8 flex items-center gap-2 text-sm text-white/30">
+
+                <span className="h-2 w-2 animate-pulse rounded-full bg-white/50" />
+
+                자세를 유지해주세요
+
+              </div>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </main>
+    );
+  }
+
+  /* =====================================================
+     STUDYING
+  ===================================================== */
+
+  if (
+    studyState ===
+    "studying"
+  ) {
+    return (
+      <main
+        className={`fixed inset-0 overflow-hidden bg-[#080b10] text-white ${
+          lastDetection
+            ? "border-[6px] border-red-500"
+            : "border-[6px] border-transparent"
+        }`}
+        style={{
+          animation: lastDetection
+            ? "warningBlink 0.6s infinite"
+            : "none",
+        }}
+      >
+
+        {/* 경고 테두리 애니메이션 */}
+        <style jsx>{`
+          @keyframes warningBlink {
+            0%,
+            100% {
+              border-color: rgb(239 68 68);
+            }
+
+            50% {
+              border-color: transparent;
+            }
+          }
+        `}</style>
+
+        <div className="relative h-full w-full">
+
+          {/* 상단 */}
+          <div className="absolute left-8 right-8 top-7 z-20 flex items-center justify-between">
+
+            <div className="flex items-center gap-3">
+
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06]">
+                <Sparkles size={21} />
+              </div>
+
+              <div>
+
+                <p className="text-sm font-semibold text-white/50">
+                  SMART SEAT
+                </p>
+
+                <p className="text-lg font-bold">
+                  학습 중
+                </p>
+
+              </div>
+
+            </div>
+
+            <div className="flex items-center gap-2 text-sm text-white/50">
+
+              <Clock3 size={16} />
+
+              <span>
+                {currentTime}
+              </span>
+
+            </div>
+
+          </div>
+
+          {/* 학습 시간 - 화면 전체 정확히 중앙 */}
+          <div className="absolute inset-0 z-0 flex items-center justify-center">
+
+            <div
+              className="select-none text-[132px] font-black leading-none tracking-[-0.07em] text-white"
+              style={{
+                fontFamily:
+                  "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+                fontWeight: 900,
+              }}
+            >
+              {formatTime(
+                studySeconds
+              )}
+            </div>
+
+          </div>
+
+          {/* 오른쪽 조명 */}
+          <div className="absolute right-8 top-1/2 z-10 w-[310px] -translate-y-1/2">
+
+            <div className="rounded-3xl border border-white/10 bg-white/[0.035] p-5 backdrop-blur-sm">
+
+              <div className="mb-5 flex items-center justify-between">
+
+                <div className="flex items-center gap-3">
+
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06]">
+
+                    <Lightbulb
+                      size={21}
+                      className={
+                        ledOn
+                          ? "text-white"
+                          : "text-white/30"
+                      }
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <p className="text-base font-bold">
+                      조명
+                    </p>
+
+                    <p className="text-xs text-white/30">
+                      스탠드 LED
+                    </p>
+
+                  </div>
+
+                </div>
+
+                <button
+                  type="button"
+                  onClick={
+                    toggleLed
+                  }
+                  className={`relative h-8 w-14 rounded-full border transition ${
+                    ledOn
+                      ? "border-white/30 bg-white"
+                      : "border-white/10 bg-white/[0.06]"
+                  }`}
+                >
+
+                  <span
+                    className={`absolute top-1/2 h-6 w-6 -translate-y-1/2 rounded-full transition-all ${
+                      ledOn
+                        ? "left-[29px] bg-black"
+                        : "left-[3px] bg-white/30"
+                    }`}
+                  />
+
+                </button>
+
+              </div>
+
+              <div>
+
+                <div className="mb-3 flex items-center justify-between">
+
+                  <span className="text-xs font-medium text-white/40">
+                    밝기
+                  </span>
+
+                  <span className="text-sm font-bold text-white/70">
+                    {brightness}%
+                  </span>
+
+                </div>
+
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={
+                    brightness
+                  }
+                  onChange={(e) =>
+                    changeBrightness(
+                      Number(
+                        e.target.value
+                      )
+                    )
+                  }
+                  className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/10 accent-white"
+                />
+
+              </div>
+
+            </div>
+
+          </div>
+
+          {/* 학습 종료 - 전체 화면 하단 중앙 */}
+          <button
+            type="button"
+            onClick={
+              finishStudy
+            }
+            className="absolute bottom-7 left-1/2 z-20 h-[64px] w-[310px] -translate-x-1/2 rounded-2xl border border-white/10 bg-white/[0.05] text-lg font-bold text-white/80 transition hover:bg-white/[0.09] active:scale-[0.98]"
+          >
+            학습 종료
+          </button>
+
+          {/* 개발자 모드 */}
+          <button
+            type="button"
+            onClick={() =>
+              setShowDeveloperModal(
+                true
+              )
+            }
+            className="absolute bottom-7 left-8 z-20 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-white/30 transition hover:bg-white/[0.08] hover:text-white/60"
+          >
+            <Settings size={14} />
+            개발자 모드
+          </button>
+
+          {/* 감지 알림 */}
+          {lastDetection && (
+            <div className="absolute bottom-[95px] left-1/2 z-20 -translate-x-1/2">
+
+              <div className="rounded-full border border-red-500/30 bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-300 backdrop-blur-sm">
+
+                {lastDetection ===
+                "posture"
+                  ? "자세 이상이 감지되었습니다."
+                  : "졸음이 감지되었습니다."}
+
+              </div>
+
+            </div>
+          )}
+
+        </div>
+
+        {showDeveloperModal && (
+          <DeveloperModal
+            developerMode={
+              developerMode
+            }
+            setDeveloperMode={
+              setDeveloperMode
+            }
+            onClose={() =>
+              setShowDeveloperModal(
+                false
+              )
+            }
+            onPosture={
+              testPosture
+            }
+            onDrowsiness={
+              testDrowsiness
+            }
+            onBoth={
+              testBoth
+            }
+            studyState={
+              studyState
             }
           />
+        )}
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <SlotGrid
-              slots={slots}
-              onControl={setActuator}
-              emptyHint={
-                <>
-                  라즈베리파이에서{" "}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                    python daemon.py
-                  </code>{" "}
-                  를 실행하면{" "}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                    pi/slot_map.py
-                  </code>
-                  에 설정된 부품이 표시됩니다.
-                </>
-              }
-            />
+      </main>
+    );
+  }
+
+  /* =====================================================
+     FINISHED
+  ===================================================== */
+
+  return (
+    <main className="fixed inset-0 overflow-hidden bg-[#080b10] text-white">
+
+      <div className="relative h-full w-full">
+
+        {/* 상단 */}
+        <div className="absolute left-8 right-8 top-7 flex items-center justify-between">
+
+          <div className="flex items-center gap-3">
+
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.06]">
+              <Sparkles size={21} />
+            </div>
+
+            <div>
+
+              <p className="text-sm font-semibold text-white/50">
+                SMART SEAT
+              </p>
+
+              <p className="text-lg font-bold">
+                학습 완료
+              </p>
+
+            </div>
+
           </div>
-        </section>
 
-        {/* ===================================================================
-            Environment
-            =================================================================== */}
+          <div className="flex items-center gap-2 text-sm text-white/50">
 
-        <section
-          id="environment"
-          className="mt-10 scroll-mt-24"
-        >
-          <SectionHeader
-            icon={Lightbulb}
-            title="Learning Environment"
-            description="학습공간의 환경 및 IoT 제어 상태"
-            right={
-              <Link
-                href="/kit"
-                className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 sm:flex"
+            <Clock3 size={16} />
+
+            <span>
+              {currentTime}
+            </span>
+
+          </div>
+
+        </div>
+
+        {/* 결과 */}
+        <div className="absolute inset-0 flex items-center justify-center">
+
+          <div className="flex w-full max-w-[900px] items-center justify-center">
+
+            {/* 학습 시간 */}
+            <div className="flex flex-col items-center">
+
+              <p className="text-sm font-semibold tracking-[0.18em] text-white/30">
+                STUDY TIME
+              </p>
+
+              <div
+                className="mt-4 text-[82px] font-black leading-none tracking-[-0.06em]"
+                style={{
+                  fontFamily:
+                    "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+                  fontWeight: 900,
+                }}
               >
-                <Settings2
-                  size={14}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                Hardware & Rules
-                <ChevronRight
-                  size={13}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-              </Link>
-            }
-          />
+                {formatTime(
+                  studySeconds
+                )}
+              </div>
 
-          <EnvironmentSummary
-            sensorCount={sensorCount}
-            actuatorCount={actuatorCount}
-            connected={connected}
-          />
-        </section>
+              <div className="mt-8 grid grid-cols-2 gap-3">
 
-        {/* ===================================================================
-            Vision
-            =================================================================== */}
+                <div className="min-w-[170px] rounded-2xl border border-white/10 bg-white/[0.035] px-5 py-4 text-center">
 
-        <section className="mt-10">
-          <SectionHeader
-            icon={Radio}
-            title="Vision Log"
-            description="영상인식 시스템에서 수신한 이벤트"
-          />
+                  <p className="text-xs text-white/30">
+                    자세 이상
+                  </p>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-            <VisionLogCard />
+                  <p className="mt-1 text-2xl font-black">
+                    {postureCount}
+                    회
+                  </p>
+
+                </div>
+
+                <div className="min-w-[170px] rounded-2xl border border-white/10 bg-white/[0.035] px-5 py-4 text-center">
+
+                  <p className="text-xs text-white/30">
+                    졸음 감지
+                  </p>
+
+                  <p className="mt-1 text-2xl font-black">
+                    {drowsinessCount}
+                    회
+                  </p>
+
+                </div>
+
+              </div>
+
+            </div>
+
           </div>
-        </section>
 
-        {/* ===================================================================
-            System
-            =================================================================== */}
+        </div>
 
-        <section
-          id="system"
-          className="mt-10 scroll-mt-24"
-        >
-          <SectionHeader
-            icon={Cpu}
-            title="System"
-            description="현재 플랫폼 구성 및 연결 정보"
-          />
+        {/* 하단 */}
+        <div className="absolute bottom-7 left-8 right-8 flex items-center justify-between">
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {/* Connection */}
-            <div className="rounded-xl border border-slate-200 bg-white px-5 py-2">
-              <SystemRow
-                icon={Wifi}
-                label="Raspberry Pi"
-                value={connected ? "Connected" : "Offline"}
-                valueClassName={
-                  connected
-                    ? "text-emerald-600"
-                    : "text-slate-400"
-                }
-              />
-
-              <SystemRow
-                icon={Cpu}
-                label="Controller"
-                value="Raspberry Pi 5"
-              />
-
-              <SystemRow
-                icon={Radio}
-                label="Communication"
-                value="WebSocket"
-              />
-            </div>
-
-            {/* Hardware */}
-            <div className="rounded-xl border border-slate-200 bg-white px-5 py-2">
-              <SystemRow
-                icon={Activity}
-                label="Sensors"
-                value={`${sensorCount}`}
-              />
-
-              <SystemRow
-                icon={Zap}
-                label="Actuators"
-                value={`${actuatorCount}`}
-              />
-
-              <SystemRow
-                icon={Grid2X2}
-                label="Slots"
-                value={`${slots.length}`}
-              />
-            </div>
-
-            {/* Platform */}
-            <div className="rounded-xl border border-slate-200 bg-white px-5 py-2">
-              <SystemRow
-                icon={Lightbulb}
-                label="Lighting"
-                value="RGB / PWM"
-              />
-
-              <SystemRow
-                icon={ShieldCheck}
-                label="Platform"
-                value="IoT Kit"
-              />
-
-              <SystemRow
-                icon={Terminal}
-                label="Frontend"
-                value="Next.js 16"
-              />
-            </div>
+          <div className="text-xs text-white/25">
+            학습 기록이 생성되었습니다.
           </div>
-        </section>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStudySeconds(0);
+              setDetectionLogs([]);
+              setLastDetection(null);
+              setLedOn(true);
+              setStudyState(
+                "idle"
+              );
+            }}
+            className="h-[60px] rounded-2xl border border-white/10 bg-white/[0.05] px-8 text-base font-bold text-white/80 transition hover:bg-white/[0.09] active:scale-[0.98]"
+          >
+            처음으로
+          </button>
+
+        </div>
+
       </div>
 
-      {/* =====================================================================
-          Footer
-          ===================================================================== */}
-
-      <footer className="mt-12 border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-slate-700">
-              {TEAM_NAME}
-            </p>
-
-            <p className="mt-1 truncate text-xs text-slate-400">
-              {TEAM_TAGLINE}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span>Next.js</span>
-            <span aria-hidden="true">·</span>
-            <span>FastAPI</span>
-            <span aria-hidden="true">·</span>
-            <span>MariaDB</span>
-            <span aria-hidden="true">·</span>
-            <span>Raspberry Pi 5</span>
-          </div>
-        </div>
-      </footer>
     </main>
+  );
+}
+
+/* =====================================================
+   개발자 모드
+===================================================== */
+
+function DeveloperModal({
+  developerMode,
+  setDeveloperMode,
+  onClose,
+  onPosture,
+  onDrowsiness,
+  onBoth,
+  studyState,
+}: {
+  developerMode: boolean;
+  setDeveloperMode: (
+    value: boolean
+  ) => void;
+  onClose: () => void;
+  onPosture: () => void;
+  onDrowsiness: () => void;
+  onBoth: () => void;
+  studyState: StudyState;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/70 px-6 backdrop-blur-sm">
+
+      <div className="w-full max-w-[520px] rounded-3xl border border-white/10 bg-[#10141b] p-6 shadow-2xl">
+
+        {/* 헤더 */}
+        <div className="mb-6 flex items-center justify-between">
+
+          <div>
+
+            <p className="text-xs font-semibold tracking-[0.18em] text-white/30">
+              DEVELOPER
+            </p>
+
+            <h2 className="mt-1 text-2xl font-black">
+              개발자 모드
+            </h2>
+
+          </div>
+
+          <button
+            type="button"
+            onClick={
+              onClose
+            }
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.05] text-white/50 transition hover:bg-white/[0.09] hover:text-white"
+          >
+            <X size={19} />
+          </button>
+
+        </div>
+
+        {/* 개발자 테스트 ON/OFF */}
+        <div className="mb-6 flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] p-4">
+
+          <div>
+
+            <p className="font-bold">
+              개발자 테스트
+            </p>
+
+            <p className="mt-1 text-xs text-white/30">
+              자세 / 졸음 감지를 수동으로 테스트합니다.
+            </p>
+
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              setDeveloperMode(
+                !developerMode
+              )
+            }
+            className={`relative h-8 w-14 rounded-full border transition ${
+              developerMode
+                ? "border-white/30 bg-white"
+                : "border-white/10 bg-white/[0.06]"
+            }`}
+          >
+
+            <span
+              className={`absolute top-1/2 h-6 w-6 -translate-y-1/2 rounded-full transition-all ${
+                developerMode
+                  ? "left-[29px] bg-black"
+                  : "left-[3px] bg-white/30"
+              }`}
+            />
+
+          </button>
+
+        </div>
+
+        {/* 테스트 */}
+        {developerMode ? (
+          <div className="space-y-3">
+
+            <button
+              type="button"
+              onClick={
+                onPosture
+              }
+              disabled={
+                studyState !==
+                "studying"
+              }
+              className="h-14 w-full rounded-2xl border border-white/10 bg-white/[0.05] font-bold text-white/80 transition hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              자세 이상 테스트
+            </button>
+
+            <button
+              type="button"
+              onClick={
+                onDrowsiness
+              }
+              disabled={
+                studyState !==
+                "studying"
+              }
+              className="h-14 w-full rounded-2xl border border-white/10 bg-white/[0.05] font-bold text-white/80 transition hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              졸음 테스트
+            </button>
+
+            <button
+              type="button"
+              onClick={
+                onBoth
+              }
+              disabled={
+                studyState !==
+                "studying"
+              }
+              className="h-14 w-full rounded-2xl border border-white/10 bg-white/[0.05] font-bold text-white/80 transition hover:bg-white/[0.09] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              자세 + 졸음 동시 테스트
+            </button>
+
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5 text-center text-sm text-white/30">
+            개발자 모드를 켜면 테스트 버튼이 표시됩니다.
+          </div>
+        )}
+
+        <p className="mt-5 text-center text-xs text-white/20">
+          학습 중에만 감지 테스트가 작동합니다.
+        </p>
+
+      </div>
+
+    </div>
   );
 }
