@@ -10,6 +10,8 @@ import pymysql
 import pymysql.cursors
 from dotenv import load_dotenv
 
+from db.daylog_schema import DAYLOG_TABLES
+
 # .env 환경 변수 로드
 load_dotenv()
 
@@ -273,7 +275,7 @@ def init_db() -> None:
     finally:
         server_conn.close()
 
-    # 2. 필수 테이블 5개 및 시드 데이터 적용
+    # 2. IoT 및 오늘로그 테이블, 시드 데이터 적용
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             # 1) devices
@@ -365,6 +367,10 @@ def init_db() -> None:
                 );
                 """
             )
+
+            # 오늘로그 앱 사용자, QR 공부 세션, 감지 로그 (기존 테이블은 유지).
+            for ddl in DAYLOG_TABLES:
+                cursor.execute(ddl)
 
             # 기존 프로젝트 DB에 없는 컬럼을 채워 넣는다.
             _ensure_column(cursor, "vision_events", "label", "VARCHAR(50) NULL")
