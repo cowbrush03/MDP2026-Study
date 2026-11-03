@@ -16,6 +16,7 @@ if PARENT_DIR not in sys.path:
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List
 
+import pymysql
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +28,7 @@ from routers.devices import router as devices_router
 from routers.logs import router as logs_router
 from routers.slots import router as slots_router
 from routers.vision import router as vision_router
+from routers.daylog import router as daylog_router
 from services.rule_engine import rule_engine
 from websocket_manager import ws_manager
 
@@ -79,7 +81,8 @@ app = FastAPI(
     version="2.0.0",
     description=(
         "착석·졸음·자세 이벤트를 저장하고 학습 좌석의 조명과 진동 장치를 중계합니다. "
-        "센서·액추에이터 상태와 자동화 규칙도 함께 관리합니다."
+        "센서·액추에이터 상태와 자동화 규칙도 함께 관리합니다. "
+        "오늘로그 앱에 이메일 인증, QR 학습 결과 저장, 월별·주별·일별 통계를 제공합니다."
     ),
     lifespan=lifespan,
 )
@@ -111,7 +114,16 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                 "message": detail if isinstance(detail, str) else str(detail),
             }
         }
-    return JSONResponse(status_code=exc.status_code, content=payload)
+    return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
+
+
+@app.exception_handler(pymysql.Error)
+async def database_exception_handler(request: Request, exc: pymysql.Error):
+    logger.error("Database request failed: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"error": {"code": "SERVICE_UNAVAILABLE", "message": "데이터베이스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."}},
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -138,7 +150,9 @@ def _default_error_code(status_code: int) -> str:
         403: "FORBIDDEN",
         404: "NOT_FOUND",
         405: "METHOD_NOT_ALLOWED",
+        409: "CONFLICT",
         422: "VALIDATION_ERROR",
+        503: "SERVICE_UNAVAILABLE",
     }.get(status_code, "INTERNAL_ERROR")
 
 
@@ -147,6 +161,7 @@ app.include_router(devices_router)
 app.include_router(vision_router)
 app.include_router(logs_router)
 app.include_router(slots_router)   # 학습 좌석 슬롯·배치 통신·규칙
+app.include_router(daylog_router)  # 오늘로그 사용자 인증·QR 저장·통계
 
 
 @app.get("/health")
