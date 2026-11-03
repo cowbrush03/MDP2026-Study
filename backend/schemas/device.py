@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field
 
 class ActuatorControlRequest(BaseModel):
     desired_state: str = Field(..., description="목표 상태 (예: 'ringing', 'off')")
-    value: Optional[Any] = Field(default=None, description="주파수, 볼륨 등 추가 제어값")
+    value: Optional[Any] = Field(
+        default=None,
+        description="추가 제어값. PWM은 duty(0~100), 진동 자동 종료는 duration(ms, 0 초과 60000 이하)",
+    )
 
 
 class DeviceStateReportRequest(BaseModel):

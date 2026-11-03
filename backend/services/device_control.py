@@ -9,7 +9,9 @@
 라우터와 규칙 엔진이 DB를 직접 건드리지 않고 이 모듈을 통해서만 제어하도록 하여
 provider 캐시와 DB가 어긋나는 문제를 막습니다.
 """
+import asyncio
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -17,6 +19,40 @@ from iot.provider_factory import get_device_provider
 from websocket_manager import ws_manager
 
 logger = logging.getLogger("backend.services.device_control")
+_auto_off_tasks: Dict[str, asyncio.Task] = {}
+_control_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _duration_seconds(state: str, value: Any) -> Optional[float]:
+    if state == "off" or not isinstance(value, dict) or "duration" not in value:
+        return None
+    duration = value["duration"]
+    if (isinstance(duration, bool) or not isinstance(duration, (int, float))
+            or not math.isfinite(duration) or not 0 < duration <= 60000):
+        raise ValueError("duration은 0 초과 60000 이하의 밀리초 숫자여야 합니다.")
+    return duration / 1000
+
+
+async def _turn_off_later(device_id: str, seconds: float) -> None:
+    try:
+        await asyncio.sleep(seconds)
+        await set_actuator(device_id, "off", operator="system")
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Timed actuator stop failed: %s", device_id)
+    finally:
+        if _auto_off_tasks.get(device_id) is asyncio.current_task():
+            _auto_off_tasks.pop(device_id, None)
+
+
+async def shutdown_device_controls() -> None:
+    tasks = list(_auto_off_tasks.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    _auto_off_tasks.clear()
+    _control_locks.clear()
 
 
 def _now_iso() -> str:
@@ -64,16 +100,25 @@ async def set_actuator(
     Mock 모드에서는 가상 하드웨어가 즉시 반응하므로 current_state까지 갱신되고,
     실기기 모드에서는 desired_state만 바뀐 뒤 라즈베리파이 보고를 기다립니다.
     """
-    provider = get_device_provider()
-    updated = await provider.set_actuator_state(
-        device_id=device_id,
-        desired_state=desired_state,
-        value=value,
-        operator=operator,
-    )
-    if broadcast:
-        await broadcast_device_state(updated, actor=operator)
-    return updated
+    seconds = _duration_seconds(desired_state, value)
+    lock = _control_locks.setdefault(device_id, asyncio.Lock())
+    async with lock:
+        provider = get_device_provider()
+        updated = await provider.set_actuator_state(
+            device_id=device_id,
+            desired_state=desired_state,
+            value=value,
+            operator=operator,
+        )
+        # 이전 종료 예약이 이후의 새 명령을 덮어쓰지 않도록 슬롯별로 교체한다.
+        previous = _auto_off_tasks.pop(device_id, None)
+        if previous is not None and previous is not asyncio.current_task():
+            previous.cancel()
+        if seconds is not None:
+            _auto_off_tasks[device_id] = asyncio.create_task(_turn_off_later(device_id, seconds))
+        if broadcast:
+            await broadcast_device_state(updated, actor=operator)
+        return updated
 
 
 async def get_device_snapshot(device_id: str) -> Optional[Dict[str, Any]]:

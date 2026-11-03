@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Clock3,
   Lightbulb,
@@ -15,21 +15,8 @@ import {
 
 import { useScenario } from "../lib/scenario";
 
-type StudyState =
-  | "idle"
-  | "calibrating"
-  | "studying"
-  | "finished";
-
-type DetectionType =
-  | "posture"
-  | "drowsiness";
-
-type DetectionLog = {
-  type: DetectionType;
-  /** 감지 순간의 ISO 8601 날짜·시각 */
-  time: string;
-};
+import { useStudySeat } from "../scenarios/useStudySeat";
+import type { FeedbackTarget, StudyState } from "../scenarios/studySeatEngine";
 
 const formatTime = (seconds: number) => {
   const h = Math.floor(seconds / 3600);
@@ -58,477 +45,77 @@ export default function Page() {
     onVision,
   } = useScenario();
 
-  const [studyState, setStudyState] =
-    useState<StudyState>("idle");
+  const [currentTime, setCurrentTime] = useState("");
+  const [ledOn, setLedOn] = useState(true);
+  const [brightness, setBrightness] = useState(80);
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [showDeveloperModal, setShowDeveloperModal] = useState(false);
+  const [controlError, setControlError] = useState<string | null>(null);
 
-  const [currentTime, setCurrentTime] =
-    useState("");
+  const feedback = useCallback((targets: FeedbackTarget[]) => {
+    for (const target of targets) {
+      const slot = target === "BACKREST" ? "actuator_02" : "actuator_03";
+      // duration(ms)는 백엔드가 처리하므로 화면을 닫아도 진동이 종료된다.
+      void setActuator(slot, "on", { duty: 70, duration: 1200 })
+        .then((ok) => { if (!ok) setControlError("진동 장치 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
+        .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
+    }
+  }, [setActuator]);
 
-  const [studySeconds, setStudySeconds] =
-    useState(0);
-
-  const [startTime, setStartTime] =
-    useState<string | null>(null);
-
-  const [endTime, setEndTime] =
-    useState<string | null>(null);
-
-  const [calibrationSeconds, setCalibrationSeconds] =
-    useState(5);
-
-  const [ledOn, setLedOn] =
-    useState(true);
-
-  const [brightness, setBrightness] =
-    useState(80);
-
-  const [developerMode, setDeveloperMode] =
-    useState(false);
-
-  const [detectionLogs, setDetectionLogs] =
-    useState<DetectionLog[]>([]);
-
-  const [showDeveloperModal, setShowDeveloperModal] =
-    useState(false);
-
-  const [lastDetection, setLastDetection] =
-    useState<DetectionType | "both" | null>(null);
-
-  const studyTimerRef =
-    useRef<number | null>(null);
-
-  const calibrationTimerRef =
-    useRef<number | null>(null);
-
-  const clockTimerRef =
-    useRef<number | null>(null);
-
-  const startTimeRef =
-    useRef<number | null>(null);
-
-  /* =====================================================
-     현재 시간
-  ===================================================== */
+  const {
+    studyState, studySeconds, startTime, endTime, detectionLogs, lastDetection,
+    counting, status, start, finish, reset, inject,
+  } = useStudySeat(onVision, connected, feedback);
 
   useEffect(() => {
-    const updateClock = () => {
-      setCurrentTime(
-        formatClock(new Date())
-      );
-    };
-
+    const updateClock = () => setCurrentTime(formatClock(new Date()));
     updateClock();
-
-    clockTimerRef.current =
-      window.setInterval(
-        updateClock,
-        1000
-      );
-
-    return () => {
-      if (
-        clockTimerRef.current !== null
-      ) {
-        window.clearInterval(
-          clockTimerRef.current
-        );
-      }
-    };
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  /* =====================================================
-     비전 감지
-  ===================================================== */
-
-  useEffect(() => {
-    if (!onVision) return;
-
-    const unsubscribe = onVision(
-      null,
-      (data) => {
-        if (!data) return;
-
-        const type =
-          data.event_type ||
-          data.label;
-
-        if (type === "posture") {
-          handleDetection("posture");
-        }
-
-        if (type === "drowsiness") {
-          handleDetection("drowsiness");
-        }
-
-        if (type === "both") {
-          handleDetection("posture");
-          handleDetection("drowsiness");
-        }
-      }
-    );
-
-    return () => {
-      if (
-        typeof unsubscribe ===
-        "function"
-      ) {
-        unsubscribe();
-      }
-    };
-  }, [onVision]);
-
-  /* =====================================================
-     학습 타이머
-  ===================================================== */
-
-  useEffect(() => {
-    if (studyState !== "studying") {
-      if (
-        studyTimerRef.current !== null
-      ) {
-        window.clearInterval(
-          studyTimerRef.current
-        );
-
-        studyTimerRef.current = null;
-      }
-
-      return;
-    }
-
-    studyTimerRef.current =
-      window.setInterval(() => {
-        setStudySeconds(
-          (prev) => prev + 1
-        );
-      }, 1000);
-
-    return () => {
-      if (
-        studyTimerRef.current !== null
-      ) {
-        window.clearInterval(
-          studyTimerRef.current
-        );
-
-        studyTimerRef.current = null;
-      }
-    };
-  }, [studyState]);
-
-  /* =====================================================
-     자세 기준 설정 5초
-  ===================================================== */
-
-  useEffect(() => {
-    if (studyState !== "calibrating") {
-      if (
-        calibrationTimerRef.current !==
-        null
-      ) {
-        window.clearInterval(
-          calibrationTimerRef.current
-        );
-
-        calibrationTimerRef.current = null;
-      }
-
-      return;
-    }
-
-    setCalibrationSeconds(5);
-
-    calibrationTimerRef.current =
-      window.setInterval(() => {
-        setCalibrationSeconds(
-          (prev) => {
-            if (prev <= 1) {
-              if (
-                calibrationTimerRef.current !==
-                null
-              ) {
-                window.clearInterval(
-                  calibrationTimerRef.current
-                );
-
-                calibrationTimerRef.current =
-                  null;
-              }
-
-              startActualStudy();
-
-              return 0;
-            }
-
-            return prev - 1;
-          }
-        );
-      }, 1000);
-
-    return () => {
-      if (
-        calibrationTimerRef.current !==
-        null
-      ) {
-        window.clearInterval(
-          calibrationTimerRef.current
-        );
-
-        calibrationTimerRef.current = null;
-      }
-    };
-  }, [studyState]);
-
-  /* =====================================================
-     LED 제어
-  ===================================================== */
-
-  const controlLed = (
-    on: boolean,
-    level = brightness
-  ) => {
-    try {
-      void setActuator(
-        "actuator_01",
-        on ? "on" : "off",
-        {
-          brightness: level,
-        }
-      );
-    } catch (error) {
-      console.error(
-        "LED control error:",
-        error
-      );
-    }
+  const controlLed = (on: boolean, level = brightness) => {
+    void setActuator("actuator_01", on ? "on" : "off", { brightness: level })
+      .then((ok) => { if (!ok) setControlError("조명 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
+      .catch(() => setControlError("조명 장치와 통신할 수 없습니다."));
   };
 
-  /* =====================================================
-     진동 제어
-  ===================================================== */
-
-  const controlVibration = (
-    target: "back" | "cushion",
-    duration = 1200
-  ) => {
-    try {
-      if (target === "back") {
-        void setActuator(
-          "actuator_02",
-          "on",
-          {
-            duration,
-          }
-        );
-      }
-
-      if (target === "cushion") {
-        void setActuator(
-          "actuator_03",
-          "on",
-          {
-            duration,
-          }
-        );
-      }
-    } catch (error) {
-      console.error(
-        "Vibration control error:",
-        error
-      );
+  const stopVibration = () => {
+    for (const slot of ["actuator_02", "actuator_03"]) {
+      void setActuator(slot, "off")
+        .then((ok) => { if (!ok) setControlError("진동 종료 요청에 실패했습니다."); })
+        .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
     }
   };
-
-  /* =====================================================
-     학습 시작
-  ===================================================== */
 
   const startStudy = () => {
-    setStudySeconds(0);
-    setStartTime(null);
-    setEndTime(null);
-    startTimeRef.current = null;
-    setDetectionLogs([]);
-    setLastDetection(null);
-
+    setControlError(null);
+    start();
     setLedOn(true);
-    controlLed(true, brightness);
-
-    setStudyState("calibrating");
+    controlLed(true);
   };
-
-  /* =====================================================
-     실제 학습 시작
-  ===================================================== */
-
-  const startActualStudy = () => {
-    const startedAt = new Date();
-
-    startTimeRef.current =
-      startedAt.getTime();
-
-    setStartTime(
-      startedAt.toISOString()
-    );
-
-    setEndTime(null);
-    setStudySeconds(0);
-    setStudyState("studying");
-  };
-
-  /* =====================================================
-     학습 종료
-  ===================================================== */
 
   const finishStudy = () => {
-    const endedAt = new Date();
-    const startedAt = startTimeRef.current;
-
-    if (startedAt !== null) {
-      setStudySeconds(
-        Math.max(
-          0,
-          Math.floor(
-            (endedAt.getTime() - startedAt) / 1000
-          )
-        )
-      );
-    }
-
-    setEndTime(
-      endedAt.toISOString()
-    );
-
-    if (
-      studyTimerRef.current !== null
-    ) {
-      window.clearInterval(
-        studyTimerRef.current
-      );
-
-      studyTimerRef.current = null;
-    }
-
+    finish();
     setLedOn(false);
     controlLed(false);
-
-    setLastDetection(null);
-
-    setStudyState("finished");
+    stopVibration();
   };
-
-  /* =====================================================
-     LED ON / OFF
-  ===================================================== */
 
   const toggleLed = () => {
     const next = !ledOn;
-
     setLedOn(next);
-
-    controlLed(
-      next,
-      brightness
-    );
+    controlLed(next);
   };
 
-  /* =====================================================
-     밝기 조절
-  ===================================================== */
-
-  const changeBrightness = (
-    value: number
-  ) => {
+  const changeBrightness = (value: number) => {
     setBrightness(value);
-
-    if (ledOn) {
-      controlLed(
-        true,
-        value
-      );
-    }
+    if (ledOn) controlLed(true, value);
   };
 
-  /* =====================================================
-     감지 처리
-  ===================================================== */
-
-  function handleDetection(
-    type: DetectionType
-  ) {
-    if (
-      studyState !== "studying"
-    ) {
-      return;
-    }
-
-    const now = new Date();
-
-    const log: DetectionLog = {
-      type,
-      time: now.toISOString(),
-    };
-
-    setDetectionLogs(
-      (prev) => [
-        ...prev,
-        log,
-      ]
-    );
-
-    /*
-     * 감지 상태 저장
-     * 이 값이 있을 때 빨간 경고 테두리가
-     * 깜빡이면서 표시됨
-     */
-    setLastDetection(type);
-
-    /* 졸음 감지 시 등받이 + 방석 진동 */
-    if (
-      type === "drowsiness"
-    ) {
-      controlVibration(
-        "back"
-      );
-
-      controlVibration(
-        "cushion"
-      );
-    }
-
-    /*
-     * 2.5초 후 경고 종료
-     */
-    window.setTimeout(() => {
-      setLastDetection(null);
-    }, 2500);
-  }
-
-  /* =====================================================
-     개발자 테스트
-  ===================================================== */
-
-  const testPosture = () => {
-    handleDetection(
-      "posture"
-    );
-  };
-
-  const testDrowsiness = () => {
-    handleDetection(
-      "drowsiness"
-    );
-  };
-
-  const testBoth = () => {
-    handleDetection(
-      "posture"
-    );
-
-    handleDetection(
-      "drowsiness"
-    );
-  };
+  const testPosture = () => inject(["posture"]);
+  const testDrowsiness = () => inject(["drowsiness"]);
+  const testBoth = () => inject(["posture", "drowsiness"]);
 
   /* =====================================================
      결과 통계
@@ -782,8 +369,8 @@ export default function Page() {
 
             <div className="flex flex-col items-center text-center">
 
-              <div className="mb-7 text-[120px] font-black leading-none tracking-[-0.06em]">
-                {calibrationSeconds}
+              <div className="mb-7 text-[56px] font-black leading-none tracking-[-0.06em]">
+                자세 확인
               </div>
 
               <h1 className="text-[38px] font-black">
@@ -791,16 +378,26 @@ export default function Page() {
               </h1>
 
               <p className="mt-4 text-lg text-white/40">
-                현재 자세를 기준 자세로 설정합니다.
+                카메라가 확인한 기준 자세를 사용합니다.
               </p>
 
               <div className="mt-8 flex items-center gap-2 text-sm text-white/30">
 
                 <span className="h-2 w-2 animate-pulse rounded-full bg-white/50" />
 
-                자세를 유지해주세요
+                {status}
+
 
               </div>
+              {controlError && <p className="mt-4 text-red-300" role="alert">{controlError}</p>}
+              <button type="button" onClick={() => {
+                reset();
+                setLedOn(false);
+                controlLed(false);
+                stopVibration();
+              }} className="mt-8 rounded-xl border border-white/20 px-6 py-3">
+                취소
+              </button>
 
             </div>
 
@@ -866,7 +463,7 @@ export default function Page() {
                 </p>
 
                 <p className="text-lg font-bold">
-                  학습 중
+                  {counting ? "학습 중" : "학습 일시정지"}
                 </p>
 
               </div>
@@ -883,6 +480,11 @@ export default function Page() {
 
             </div>
 
+          </div>
+
+          <div className="absolute left-1/2 top-24 z-20 -translate-x-1/2 text-center text-sm text-white/60" role="status">
+            <p>{status}</p>
+            {controlError && <p className="mt-2 text-red-300" role="alert">{controlError}</p>}
           </div>
 
           {/* 학습 시간 - 화면 중앙 */}
@@ -1215,16 +817,9 @@ export default function Page() {
           <button
             type="button"
             onClick={() => {
-              setStudySeconds(0);
-              setStartTime(null);
-              setEndTime(null);
-              startTimeRef.current = null;
-              setDetectionLogs([]);
-              setLastDetection(null);
+              reset();
               setLedOn(true);
-              setStudyState(
-                "idle"
-              );
+              setControlError(null);
             }}
             className="h-[60px] rounded-2xl border border-white/10 bg-white/[0.05] px-8 text-base font-bold text-white/80 transition hover:bg-white/[0.09] active:scale-[0.98]"
           >
