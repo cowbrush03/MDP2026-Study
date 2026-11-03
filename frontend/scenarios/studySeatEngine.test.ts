@@ -1,0 +1,113 @@
+// frontend에서 node --experimental-strip-types --test scenarios/studySeatEngine.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseSeatTelemetry, StudySeatSession } from "./studySeatEngine.ts";
+import type { VisionMessage } from "./studySeatEngine.ts";
+
+const at = "2026-11-03T07:00:00.000Z";
+function telemetry(extra: Record<string, unknown> = {}): VisionMessage {
+  return {
+    event_type: "SEAT_TELEMETRY", label: "SEAT_01", created_at: at,
+    extra: { seat_id: "SEAT_01", is_occupied: true, drowsiness_detected: false,
+      posture_status: "GOOD", posture_reasons: [], ...extra },
+  };
+}
+function session() {
+  const state = new StudySeatSession();
+  state.setConnected(true, 0);
+  state.start(0);
+  return state;
+}
+
+test("타 좌석/다른 이벤트/잘못된 계약은 무시하고 졸음·자세를 독립 해석한다", () => {
+  assert.equal(parseSeatTelemetry(telemetry({ seat_id: "SEAT_02" }), at), null);
+  assert.equal(parseSeatTelemetry({ event_type: "posture" }, at), null);
+  assert.equal(parseSeatTelemetry(telemetry({ is_occupied: "true" }), at), null);
+  const value = parseSeatTelemetry(telemetry({ posture_status: "TURTLE_NECK", drowsiness_detected: true }), at);
+  assert.equal(value?.posture, true);
+  assert.equal(value?.drowsiness, true);
+});
+
+test("5초가 지나도 실제 보정이 끝나지 않으면 시작하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry({ posture_status: "UNKNOWN", posture_reasons: ["CALIBRATING"] }), 1000, at);
+  assert.equal(state.tick(6000).studyState, "calibrating");
+  state.receive(telemetry({ is_occupied: false }), 7000, at);
+  assert.equal(state.snapshot(7000).studyState, "calibrating");
+  state.receive(telemetry(), 8000, at);
+  assert.equal(state.snapshot(8000).studyState, "studying");
+  assert.equal(state.snapshot(8000).startTime, at);
+  assert.equal(state.snapshot(8000).studySeconds, 0);
+});
+
+test("착석 구간만 합산하고 종료 시 벽시계 경과 시간으로 덮어쓰지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receive(telemetry(), 2000, at);
+  state.receive(telemetry({ is_occupied: false }), 2500, at);
+  assert.equal(state.tick(10000).studySeconds, 2);
+  state.receive(telemetry(), 11000, at);
+  assert.equal(state.finish(12500, "2026-11-03T07:00:12.500Z").studySeconds, 4);
+  assert.equal(state.tick(20000).studySeconds, 4);
+});
+
+test("신호가 멈추면 유효기간까지만 누적하고 이후 시간을 소급하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  assert.equal(state.tick(10000).studySeconds, 3);
+  assert.equal(state.snapshot(10000).counting, false);
+  state.receive(telemetry(), 11000, at);
+  assert.equal(state.tick(12000).studySeconds, 4);
+});
+
+test("WebSocket 재연결만으로는 재개하지 않고 새 감지를 기다린다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.setConnected(false, 1000);
+  assert.equal(state.tick(7000).studySeconds, 1);
+  state.setConnected(true, 8000);
+  assert.equal(state.tick(10000).studySeconds, 1);
+  state.receive(telemetry(), 11000, at);
+  assert.equal(state.tick(12000).studySeconds, 2);
+});
+
+test("같은 구독 콜백이 세션 시작 후에도 현재 상태로 처리하고 경고 시작만 기록한다", () => {
+  const state = new StudySeatSession();
+  state.setConnected(true, 0);
+  const subscribed = (event: VisionMessage, now: number) => state.receive(event, now, at);
+  subscribed(telemetry({ drowsiness_detected: true }), 0);
+  assert.equal(state.snapshot(0).detectionLogs.length, 0);
+  state.start(100);
+  subscribed(telemetry(), 200);
+  const warning = telemetry({ drowsiness_detected: true, posture_status: "TURTLE_NECK" });
+  assert.deepEqual(subscribed(warning, 300), ["BACKREST", "SEAT_CUSHION"]);
+  assert.deepEqual(subscribed(warning, 400), []);
+  assert.equal(state.snapshot(400).detectionLogs.length, 2);
+  assert.equal(state.snapshot(400).lastDetection, "both");
+  subscribed(telemetry(), 500);
+  assert.deepEqual(subscribed(warning, 600), ["BACKREST", "SEAT_CUSHION"]);
+  assert.equal(state.snapshot(600).detectionLogs.length, 4);
+  state.finish(700, at);
+  assert.deepEqual(subscribed(warning, 800), []);
+  assert.equal(state.snapshot(800).detectionLogs.length, 4);
+});
+
+test("자세 보정·유휴·부재 중에는 경고 로그와 진동을 만들지 않는다", () => {
+  const state = session();
+  assert.deepEqual(state.receive(telemetry({ posture_status: "TURTLE_NECK" }), 0, at), []);
+  state.receive(telemetry(), 100, at);
+  assert.deepEqual(state.receive(telemetry({ is_occupied: false, drowsiness_detected: true }), 200, at), []);
+  assert.deepEqual(state.snapshot(200).detectionLogs, []);
+});
+
+test("세션 재시작 시 로그·순공 시간·경고를 초기화한다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.inject(["posture", "drowsiness"], 500, at);
+  state.tick(2000);
+  const reset = state.reset(2100);
+  assert.equal(reset.studyState, "idle");
+  assert.equal(reset.studySeconds, 0);
+  assert.equal(reset.lastDetection, null);
+  assert.deepEqual(reset.detectionLogs, []);
+});

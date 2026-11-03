@@ -30,6 +30,7 @@ from routers.slots import router as slots_router
 from routers.vision import router as vision_router
 from routers.daylog import router as daylog_router
 from services.rule_engine import rule_engine
+from services.device_control import shutdown_device_controls
 from websocket_manager import ws_manager
 
 
@@ -71,9 +72,12 @@ async def lifespan(app: FastAPI):
         rule_engine.run_scheduler(float(os.getenv("RULE_TICK_SECONDS", "20")))
     )
 
-    yield
-
-    rule_task.cancel()
+    try:
+        yield
+    finally:
+        rule_task.cancel()
+        await asyncio.gather(rule_task, return_exceptions=True)
+        await shutdown_device_controls()
 
 
 app = FastAPI(

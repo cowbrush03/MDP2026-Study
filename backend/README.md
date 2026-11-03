@@ -135,3 +135,40 @@ Remove-Item Env:DAYLOG_TEST_MYSQL
 실패 시 롤백을 검증합니다. `smoke_test.py`는 기존 IoT 장치 API의 mock 검증이며,
 기존 개발 DB에 점검 데이터를 등록합니다. 실제 카메라, GPIO, LED, 진동 모터의
 동작 검증은 별도로 수행해야 합니다.
+
+## 좌석 화면과의 실시간 연결
+
+웹 학습 화면은 `/ws`의 `vision_event` 중 `event_type=SEAT_TELEMETRY`,
+`extra.seat_id=SEAT_01`을 사용합니다. `extra.is_occupied`,
+`drowsiness_detected`, `posture_status`, `posture_reasons`가 판정 기준입니다.
+동일한 경고의 주기적 재전송은 로그를 늘리지 않으며 정상 복귀 후 다시 감지될 때
+새 이벤트로 기록합니다. 자세 경고는 등받이, 졸음은 방석 진동으로 연결합니다.
+
+학습 시작 화면은 고정된 시간이 아니라 Vision의 실제 보정 완료
+(`GOOD`, `CALIBRATING` 사유 없음)를 기다립니다. 이미 보정된 기준 자세는 재사용하며,
+화면에서 보정 초기화 명령을 보내지는 않습니다. Vision의 기존 자동 재보정 또는
+카메라 창의 `R` 키로 기준 자세를 다시 설정할 수 있습니다.
+착석 중인 구간만 합산하고 자리 비움/웹소켓 단절 중에는 중단합니다. 감지가
+3초간 수신되지 않으면 마지막 신호의 유효기간까지만 합산하고 대기 상태로 전환합니다.
+화면의 순공 시간은 Vision 프로세스의 전체 가동 누계와 별도로 세션마다 초기화합니다.
+
+기존 `POST /api/devices/{id}/control`에서 `value.duration`을 밀리초 단위로
+보내면 백엔드가 자동 종료를 예약합니다. 예시는 다음과 같습니다.
+
+```json
+{"desired_state": "on", "value": {"duty": 70, "duration": 1200}}
+```
+
+`duration`은 0 초과 60,000 이하의 숫자입니다. 이후 동일 슬롯에 새 명령이 오면
+기존 종료 예약을 취소합니다. 브라우저가 닫혀도 종료하지만 서버 프로세스가
+재시작되면 메모리 타이머는 유지되지 않습니다. 실제 GPIO 반영 시점은 Pi의 폴링
+주기에 따라 달라지므로 실제 진동 지속 시간은 실기기에서 확인해야 합니다.
+
+연결 및 자동 종료 회귀 검사는 `backend`에서 실행합니다.
+
+```powershell
+.\venv\Scripts\python.exe -m unittest test_device_control.py test_daylog.py -v
+```
+
+프론트엔드에서는 `npm run test:study-seat`, `npm run lint`, `npm run build`를 실행합니다.
+QR 필드 및 앱의 회원가입·결과 저장·통계 계약은 이 연결 수정에서 변경하지 않습니다.
