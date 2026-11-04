@@ -26,17 +26,17 @@ SENSITIVITY_PROFILES = {
     "relaxed": {
         "ear": 0.18, "drowsy": 2.5, "drop": 0.16, "severe_drop": 0.32,
         "forward": 1.28, "lateral": 0.30, "tilt": 18.0,
-        "hold": 1.3, "face_missing": 2.5,
+        "hold": 1.3,
     },
     "normal": {
         "ear": 0.21, "drowsy": 2.0, "drop": 0.12, "severe_drop": 0.25,
         "forward": 1.18, "lateral": 0.22, "tilt": 12.0,
-        "hold": 0.8, "face_missing": 1.5,
+        "hold": 0.8,
     },
     "sensitive": {
         "ear": 0.23, "drowsy": 1.5, "drop": 0.09, "severe_drop": 0.20,
         "forward": 1.12, "lateral": 0.16, "tilt": 8.0,
-        "hold": 0.5, "face_missing": 1.0,
+        "hold": 0.5,
     },
 }
 
@@ -90,8 +90,7 @@ class Detector(FrameDetector):
             lateral_shift_ratio=_env_float("SMART_SEAT_LATERAL_SHIFT_RATIO", profile["lateral"]),
             head_tilt_degrees=_env_float("SMART_SEAT_HEAD_TILT_DEGREES", profile["tilt"]),
             posture_hold_seconds=_env_float("SMART_SEAT_POSTURE_HOLD_SECONDS", profile["hold"]),
-            face_missing_seconds=_env_float("SMART_SEAT_FACE_MISSING_SECONDS", profile["face_missing"]),
-            absence_reset_seconds=_env_float("SMART_SEAT_VISITOR_RESET_SECONDS", 3.0),
+            face_missing_seconds=_env_float("SMART_SEAT_FACE_MISSING_SECONDS", 3.0),
             calibration_seconds=_env_float("SMART_SEAT_CALIBRATION_SECONDS", 1.2),
             measurement_alpha=_env_float("SMART_SEAT_SMOOTHING_ALPHA", 0.25),
         )
@@ -188,6 +187,8 @@ class Detector(FrameDetector):
         extra: Dict[str, Any] = {
             "seat_id": SEAT_ID,
             "is_occupied": state.occupied,
+            "face_visible": face is not None and face_height is not None
+                and face_height > 0 and face_width is not None and face_width > 0,
             "drowsiness_detected": state.drowsiness_detected,
             "posture_status": state.posture_status,
             "posture_reasons": list(state.posture_reasons),
@@ -249,6 +250,9 @@ class Detector(FrameDetector):
         elif occupied and posture == "GOOD":
             posture_status, posture_detail = "GOOD", "Posture is stable"
             posture_color = (0, 190, 0)
+        elif occupied and face_missing:
+            posture_status, posture_detail = "NO FACE", "Waiting before pausing"
+            posture_color = (0, 170, 255)
         elif occupied:
             posture_status, posture_detail = "NO FACE", "Face landmarks unavailable"
             posture_color = (0, 170, 255)
@@ -311,6 +315,10 @@ class Detector(FrameDetector):
             f"스마트 좌석: 자세 {self._last_state.posture_status}, "
             f"졸음 {'감지' if self._last_state.drowsiness_detected else '정상'}"
         )
+
+    @property
+    def calibration_ready(self) -> bool:
+        return self._tracker.calibration_ready
 
     def reset_baseline(self) -> None:
         self._tracker.reset()

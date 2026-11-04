@@ -64,7 +64,8 @@ export default function Page() {
 
   const {
     studyState, studySeconds, startTime, endTime, detectionLogs, lastDetection,
-    counting, status, start, finish, reset, inject,
+    counting, canResume, resuming, calibrationError, retryCalibration,
+    status, start, resume, finish, reset, inject,
   } = useStudySeat(onVision, connected, feedback);
 
   useEffect(() => {
@@ -324,7 +325,7 @@ export default function Page() {
 
   if (
     studyState ===
-    "calibrating"
+    "calibrating" && !resuming
   ) {
     return (
       <main className="fixed inset-0 overflow-hidden bg-[#080b10] text-white">
@@ -390,6 +391,8 @@ export default function Page() {
 
               </div>
               {controlError && <p className="mt-4 text-red-300" role="alert">{controlError}</p>}
+              {calibrationError && <p className="mt-4 text-red-300" role="alert">{calibrationError}</p>}
+              <button type="button" onClick={retryCalibration} className="mt-4 text-white/60 underline">보정 다시 요청</button>
               <button type="button" onClick={() => {
                 reset();
                 setLedOn(false);
@@ -412,6 +415,34 @@ export default function Page() {
   /* =====================================================
      STUDYING
   ===================================================== */
+
+  if (studyState === "paused" || resuming) {
+    return (
+      <main className="fixed inset-0 flex items-center justify-center overflow-auto bg-[#080b10] p-8 text-white">
+        <div className="w-full max-w-3xl text-center">
+          <UserRound size={64} className="mx-auto mb-6 text-white/50" />
+          <h1 className="text-4xl font-black sm:text-6xl">{resuming ? "기준 자세를 확인하고 있어요" : "학습이 일시정지됐어요"}</h1>
+          <p className="mt-5 text-lg text-white/60" role="status">
+            {resuming ? "정면을 바라보고 편안한 자세를 유지해주세요."
+              : canResume ? "다시 오셨네요. 버튼을 눌러 학습을 이어가세요."
+              : "자리에 앉아 카메라에 얼굴이 보이도록 해주세요."}
+          </p>
+          <p className="mt-3 text-sm text-white/40">{status}</p>
+          <p className="my-10 text-6xl font-black sm:text-8xl">{formatTime(studySeconds)}</p>
+          <button type="button" onClick={resume} disabled={!canResume}
+            className="min-h-28 w-full rounded-3xl bg-white px-8 py-6 text-3xl font-bold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-30">
+            {resuming ? "자세 보정 중" : "학습 재개"}
+          </button>
+          <p className="mt-4 text-sm text-white/40">학습 기록을 유지하고, 재개할 때 기준 자세를 새로 보정합니다.</p>
+          {calibrationError && <p className="mt-4 text-red-300" role="alert">{calibrationError}</p>}
+          {resuming && <button type="button" onClick={retryCalibration} className="mt-4 text-white/60 underline">보정 다시 요청</button>}
+          <button type="button" onClick={finishStudy}
+            className="mt-8 rounded-xl border border-white/20 px-8 py-4 text-lg">학습 종료</button>
+          {controlError && <p className="mt-4 text-red-300" role="alert">{controlError}</p>}
+        </div>
+      </main>
+    );
+  }
 
   if (
     studyState ===

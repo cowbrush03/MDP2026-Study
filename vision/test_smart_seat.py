@@ -8,7 +8,7 @@ from detectors.study_seats import SENSITIVITY_PROFILES
 
 class SeatStateTrackerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tracker = SeatStateTracker(baseline_alpha=0.0, calibration_seconds=0.0,
+        self.tracker = SeatStateTracker(calibration_seconds=0.0,
                                         measurement_alpha=1.0)
         self.normal = dict(occupied=True, ear=0.30, nose_y=0.40, nose_x=0.50,
                            face_height=0.30, face_width=0.24, roll_degrees=0.0)
@@ -57,13 +57,16 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertEqual("UNKNOWN", state.posture_status)
         self.assertFalse(state.drowsiness_detected)
 
-    def test_missing_face_after_calibration_becomes_posture_warning(self) -> None:
+    def test_missing_face_pauses_without_warning_and_preserves_baseline(self) -> None:
         self.update(0.0)
         missing = dict(occupied=True, ear=None, nose_y=None, nose_x=None,
                        face_height=None, face_width=None, roll_degrees=None)
         self.tracker.update(now=1.0, **missing)
-        state = self.tracker.update(now=2.6, **missing)
-        self.assertEqual("TURTLE_NECK", state.posture_status)
+        state = self.tracker.update(now=4.1, **missing)
+        self.assertEqual("UNKNOWN", state.posture_status)
+        self.assertFalse(state.occupied)
+        self.assertFalse(state.drowsiness_detected)
+        self.assertAlmostEqual(0.40, state.baseline_y)
         self.assertEqual(("FACE_NOT_VISIBLE",), state.posture_reasons)
 
     def test_manual_reset_for_new_visitor(self) -> None:
@@ -73,13 +76,41 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertEqual("GOOD", state.posture_status)
         self.assertAlmostEqual(0.55, state.baseline_y)
 
-    def test_long_absence_resets_baseline(self) -> None:
+    def test_calibration_ready_resets_for_each_request(self) -> None:
+        tracker = SeatStateTracker(calibration_seconds=1.2)
+        self.assertFalse(tracker.calibration_ready)
+        tracker.update(now=0.0, **self.normal)
+        self.assertFalse(tracker.calibration_ready)
+        tracker.update(now=1.3, **self.normal)
+        self.assertTrue(tracker.calibration_ready)
+        tracker.reset()
+        self.assertFalse(tracker.calibration_ready)
+        tracker.update(now=2.0, **{**self.normal, "nose_y": 0.55})
+        tracker.update(now=3.3, **{**self.normal, "nose_y": 0.55})
+        self.assertTrue(tracker.calibration_ready)
+
+    def test_long_absence_preserves_baseline(self) -> None:
         self.update(0.0)
         absent = dict(occupied=False, ear=None, nose_y=None, nose_x=None,
                       face_height=None, face_width=None, roll_degrees=None)
         self.tracker.update(now=1.0, **absent)
         state = self.tracker.update(now=31.1, **absent)
-        self.assertIsNone(state.baseline_y)
+        self.assertAlmostEqual(0.40, state.baseline_y)
+        returned = self.update(32.0)
+        self.assertEqual("GOOD", returned.posture_status)
+
+    def test_slow_drift_does_not_move_initial_baseline(self) -> None:
+        self.update(0.0)
+        for frame in range(1, 901):
+            self.update(frame / 30, nose_y=0.40 + 0.02 * frame / 900)
+        self.assertAlmostEqual(0.40, self.update(31.0).baseline_y)
+
+    def test_short_face_loss_recovers_without_empty(self) -> None:
+        self.update(0.0)
+        state = self.update(1.0, ear=None)
+        self.assertTrue(state.occupied)
+        self.assertEqual("UNKNOWN", state.posture_status)
+        self.assertEqual("GOOD", self.update(2.0).posture_status)
 
     def test_relaxed_profile_is_globally_looser(self) -> None:
         relaxed = SENSITIVITY_PROFILES["relaxed"]

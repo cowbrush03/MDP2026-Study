@@ -47,6 +47,8 @@ test("착석 구간만 합산하고 종료 시 벽시계 경과 시간으로 덮
   state.receive(telemetry({ is_occupied: false }), 2500, at);
   assert.equal(state.tick(10000).studySeconds, 2);
   state.receive(telemetry(), 11000, at);
+  state.resume(11000);
+  state.receive(telemetry(), 11000, at);
   assert.equal(state.finish(12500, "2026-11-03T07:00:12.500Z").studySeconds, 4);
   assert.equal(state.tick(20000).studySeconds, 4);
 });
@@ -56,6 +58,10 @@ test("신호가 멈추면 유효기간까지만 누적하고 이후 시간을 �
   state.receive(telemetry(), 0, at);
   assert.equal(state.tick(10000).studySeconds, 3);
   assert.equal(state.snapshot(10000).counting, false);
+  state.receive(telemetry(), 11000, at);
+  assert.equal(state.snapshot(11000).studyState, "paused");
+  assert.equal(state.snapshot(11000).counting, false);
+  state.resume(11000);
   state.receive(telemetry(), 11000, at);
   assert.equal(state.tick(12000).studySeconds, 4);
 });
@@ -67,6 +73,9 @@ test("WebSocket 재연결만으로는 재개하지 않고 새 감지를 기다�
   assert.equal(state.tick(7000).studySeconds, 1);
   state.setConnected(true, 8000);
   assert.equal(state.tick(10000).studySeconds, 1);
+  state.receive(telemetry(), 11000, at);
+  assert.equal(state.snapshot(11000).studyState, "paused");
+  state.resume(11000);
   state.receive(telemetry(), 11000, at);
   assert.equal(state.tick(12000).studySeconds, 2);
 });
@@ -110,4 +119,56 @@ test("세션 재시작 시 로그·순공 시간·경고를 초기화한다", ()
   assert.equal(reset.studySeconds, 0);
   assert.equal(reset.lastDetection, null);
   assert.deepEqual(reset.detectionLogs, []);
+});
+
+
+test("자리 비움 후 얼굴이 돌아와도 버튼 전에는 재개하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receive(telemetry({ is_occupied: false, face_visible: false }), 1000, at);
+  assert.equal(state.snapshot(1000).studyState, "paused");
+  assert.equal(state.resume(1100).studyState, "paused");
+  assert.deepEqual(state.receive(telemetry({ posture_status: "TURTLE_NECK" }), 2000, at), []);
+  assert.equal(state.snapshot(2000).canResume, true);
+  assert.equal(state.tick(2500).studySeconds, 1);
+  assert.equal(state.resume(2500).studyState, "calibrating");
+  state.receive(telemetry(), 2500, at);
+  assert.equal(state.tick(3500).studySeconds, 2);
+  assert.deepEqual(state.snapshot(3500).detectionLogs, []);
+  assert.equal(state.snapshot(3500).startTime, at);
+});
+
+test("얼굴 미검출 유예 중에는 자세 경고 없이 유지하고 부재 확정 시 멈춘다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  assert.deepEqual(state.receive(telemetry({ face_visible: false,
+    posture_status: "UNKNOWN", posture_reasons: ["FACE_NOT_VISIBLE"] }), 1000, at), []);
+  assert.equal(state.snapshot(1000).studyState, "studying");
+  state.receive(telemetry({ is_occupied: false, face_visible: false,
+    posture_status: "UNKNOWN", posture_reasons: ["FACE_NOT_VISIBLE"] }), 2000, at);
+  assert.equal(state.snapshot(2000).studyState, "paused");
+  assert.equal(state.snapshot(2000).canResume, false);
+  assert.deepEqual(state.inject(["posture"], 2100, at), []);
+});
+
+test("시작과 재개 모두 요청한 보정의 완료 신호만 수락한다", () => {
+  const state = new StudySeatSession();
+  state.setConnected(true, 0);
+  state.start(0, "first");
+  state.receive(telemetry({ calibration_id: "old", calibration_ready: true }), 100, at);
+  assert.equal(state.snapshot(100).studyState, "calibrating");
+  state.receive(telemetry({ calibration_id: "first", calibration_ready: false }), 200, at);
+  assert.equal(state.snapshot(200).studyState, "calibrating");
+  state.receive(telemetry({ calibration_id: "first", calibration_ready: true }), 300, at);
+  state.inject(["posture"], 400, at);
+  state.receive(telemetry({ is_occupied: false }), 1300, at);
+  state.receive(telemetry(), 1400, at);
+  assert.equal(state.resume(1400, "second").resuming, true);
+  state.receive(telemetry({ calibration_id: "first", calibration_ready: true }), 1500, at);
+  assert.equal(state.snapshot(1500).studyState, "calibrating");
+  assert.equal(state.snapshot(1500).studySeconds, 1);
+  state.receive(telemetry({ calibration_id: "second", calibration_ready: true }), 2500, at);
+  assert.equal(state.snapshot(2500).studyState, "studying");
+  assert.equal(state.snapshot(2500).startTime, at);
+  assert.equal(state.snapshot(2500).detectionLogs.length, 1);
 });
