@@ -1,12 +1,15 @@
 import asyncio
 import logging
+import time
+from uuid import UUID
+from pydantic import BaseModel
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from auth import verify_device_api_key, verify_user_auth
-from db.database import get_recent_vision_events, log_vision_event
+from db.database import get_recent_vision_events, log_vision_event, get_app_setting, set_app_setting
 from schemas.common import DataResponse
 from schemas.slot import DetectorReportRequest, VisionConfigUpdate
 from schemas.vision import VisionEventRequest
@@ -18,6 +21,32 @@ from websocket_manager import ws_manager
 logger = logging.getLogger("backend.routers.vision")
 
 router = APIRouter(tags=["Vision"])
+
+
+class SeatCalibrationRequest(BaseModel):
+    request_id: UUID
+
+
+@router.post("/api/vision/seats/{seat_id}/calibration", status_code=202)
+async def request_seat_calibration(seat_id: str, payload: SeatCalibrationRequest,
+                                   user=Depends(verify_user_auth)):
+    if seat_id != "SEAT_01":
+        raise HTTPException(404, "Unknown seat")
+    command = {"request_id": str(payload.request_id), "expires_at": time.time() + 120}
+    saved = await asyncio.to_thread(set_app_setting, f"seat_calibration:{seat_id}", command)
+    if not saved:
+        raise _db_required("자세 보정 요청")
+    return {"data": command}
+
+
+@router.get("/api/v1/vision/seats/{seat_id}/calibration")
+async def read_seat_calibration(seat_id: str, device_key=Depends(verify_device_api_key)):
+    if seat_id != "SEAT_01":
+        raise HTTPException(404, "Unknown seat")
+    command = await asyncio.to_thread(get_app_setting, f"seat_calibration:{seat_id}")
+    if not isinstance(command, dict) or command.get("expires_at", 0) <= time.time():
+        command = None
+    return {"data": command}
 
 
 def _db_required(what: str) -> HTTPException:

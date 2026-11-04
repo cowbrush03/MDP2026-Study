@@ -18,14 +18,13 @@ class SeatVisionState:
 
 
 class SeatStateTracker:
-    """Create stable states from a baseline that adapts only in good posture."""
+    """Keep the initial posture baseline until an explicit reset."""
 
     def __init__(self, *, ear_threshold: float = 0.21, drowsy_seconds: float = 2.0,
                  posture_drop_ratio: float = 0.12, forward_scale_ratio: float = 1.18,
                  lateral_shift_ratio: float = 0.22, head_tilt_degrees: float = 12.0,
-                 severe_drop_ratio: float = 0.25, face_missing_seconds: float = 1.5,
-                 posture_hold_seconds: float = 0.8, absence_reset_seconds: float = 30.0,
-                 baseline_alpha: float = 0.03, calibration_seconds: float = 1.2,
+                 severe_drop_ratio: float = 0.25, face_missing_seconds: float = 3.0,
+                 posture_hold_seconds: float = 0.8, calibration_seconds: float = 1.2,
                  measurement_alpha: float = 0.25) -> None:
         self.ear_threshold = ear_threshold
         self.drowsy_seconds = drowsy_seconds
@@ -36,13 +35,10 @@ class SeatStateTracker:
         self.severe_drop_ratio = severe_drop_ratio
         self.face_missing_seconds = face_missing_seconds
         self.posture_hold_seconds = posture_hold_seconds
-        self.absence_reset_seconds = absence_reset_seconds
-        self.baseline_alpha = baseline_alpha
         self.calibration_seconds = calibration_seconds
         self.measurement_alpha = measurement_alpha
         self._closed_since: Optional[float] = None
         self._posture_bad_since: Optional[float] = None
-        self._absent_since: Optional[float] = None
         self._face_missing_since: Optional[float] = None
         self._baseline_y: Optional[float] = None
         self._baseline_x: Optional[float] = None
@@ -57,26 +53,20 @@ class SeatStateTracker:
                face_height: Optional[float], face_width: Optional[float],
                roll_degrees: Optional[float]) -> SeatVisionState:
         if not occupied:
-            if self._absent_since is None:
-                self._absent_since = now
             self._closed_since = None
             self._posture_bad_since = None
             self._face_missing_since = None
-            if now - self._absent_since >= self.absence_reset_seconds:
-                self._reset_baseline()
             return self._state(False, False, "UNKNOWN", (), 0.0, None)
 
-        self._absent_since = None
         values = (ear, nose_y, nose_x, face_height, face_width, roll_degrees)
         if any(value is None for value in values) or face_height <= 0 or face_width <= 0:
             self._closed_since = None
             self._posture_bad_since = None
             if self._face_missing_since is None:
                 self._face_missing_since = now
-            face_lost = (self._baseline_y is not None and
-                         now - self._face_missing_since >= self.face_missing_seconds)
-            return self._state(True, False, "TURTLE_NECK" if face_lost else "UNKNOWN",
-                               ("FACE_NOT_VISIBLE",) if face_lost else (), 0.0, nose_y)
+            face_lost = now - self._face_missing_since >= self.face_missing_seconds
+            return self._state(not face_lost, False, "UNKNOWN",
+                               ("FACE_NOT_VISIBLE",), 0.0, nose_y)
 
         assert ear is not None and nose_y is not None and nose_x is not None
         assert face_height is not None and face_width is not None and roll_degrees is not None
@@ -137,9 +127,6 @@ class SeatStateTracker:
                 self._posture_bad_since = now
         else:
             self._posture_bad_since = None
-            if ear >= self.ear_threshold:
-                self._adapt_baseline(nose_y, nose_x, face_height, roll_degrees,
-                                     self.baseline_alpha)
 
         posture_bad = (self._posture_bad_since is not None and
                        now - self._posture_bad_since >= self.posture_hold_seconds)
@@ -176,12 +163,15 @@ class SeatStateTracker:
                                    for old, new in zip(self._smoothed, current))
         return self._smoothed
 
+    @property
+    def calibration_ready(self) -> bool:
+        return self._baseline_y is not None and self._calibration_started is None
+
     def reset(self) -> None:
         """Forget the current visitor and calibrate again on the next valid face."""
         self._reset_baseline()
         self._closed_since = None
         self._posture_bad_since = None
-        self._absent_since = None
         self._face_missing_since = None
 
     def _state(self, occupied: bool, drowsy: bool, posture: str,

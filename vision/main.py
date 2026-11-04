@@ -37,6 +37,8 @@ class BackendClient:
         self.headers = {"X-Device-Api-Key": DEVICE_API_KEY,
                         "Content-Type": "application/json"}
         self.queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=8)
+        self.calibrations: "queue.Queue[str]" = queue.Queue()
+        self._last_calibration_id = None
         self.running = True
         self.last_send_ok: Optional[bool] = None
         self.session = requests.Session()
@@ -64,6 +66,18 @@ class BackendClient:
 
     def _run(self) -> None:
         while self.running:
+            try:
+                response = self.session.get(
+                    f"{BACKEND_URL}/api/v1/vision/seats/{Detector.labels[0]}/calibration",
+                    headers=self.headers, timeout=1.0)
+                response.raise_for_status()
+                command = response.json().get("data")
+                request_id = command.get("request_id") if isinstance(command, dict) else None
+                if request_id and request_id != self._last_calibration_id:
+                    self._last_calibration_id = request_id
+                    self.calibrations.put(request_id)
+            except (requests.RequestException, ValueError):
+                pass
             try:
                 payload = self.queue.get(timeout=0.5)
             except queue.Empty:
@@ -113,6 +127,7 @@ def main() -> int:
     clock = StudyClock()
     last_sent_at = 0.0
     last_signature = None
+    calibration_id = None
     logger.info("스마트 학습 좌석 vision 시작: %s", camera.description)
     logger.info("Q: 종료 / R: 새 방문자 기준 자세 재보정")
 
@@ -123,11 +138,21 @@ def main() -> int:
                 time.sleep(0.2)
                 continue
             frame = cv2.flip(frame, 1)
+            try:
+                requested = backend.calibrations.get_nowait()
+            except queue.Empty:
+                requested = None
+            if requested:
+                calibration_id = requested
+                detector.reset_baseline()
+                last_signature = None
             events = detector.detect(frame, {})
             detector.draw(frame, events)
             now = time.monotonic()
             if events:
                 event = events[0]
+                event.extra["calibration_id"] = calibration_id
+                event.extra["calibration_ready"] = detector.calibration_ready
                 study_seconds = clock.update(now, event.detected)
                 event.extra["study_time_seconds"] = study_seconds
                 signature = (
@@ -162,6 +187,7 @@ def main() -> int:
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("r"), ord("R")):
                 detector.reset_baseline()
+                calibration_id = None
                 last_signature = None
             elif key in (ord("q"), ord("Q")):
                 break
