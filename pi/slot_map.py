@@ -1,6 +1,6 @@
 """실기기 테스트에서 확인한 학습 좌석 배치표 (BCM GPIO 번호).
 
-LED_test2.py / led_test.py: GPIO 19, active-high ON/OFF
+LED_test2.py / led_test.py: GPIO 19 (밝기 조절을 위해 PWM으로 확장)
 motor_test.py / motor_weak.py: GPIO 18, PWM 1000Hz, 기본 세기 40%
 ultrasonic_test2.py: Trigger 23 / Echo 24, 최대 2m
 
@@ -12,10 +12,11 @@ SLOTS = {
     "actuator_01": {
         "label": "학습 조명",
         "kind": "led",
-        "driver": "digital_out",
+        "driver": "pwm_out",
         "pin": 19,
-        "active_high": True,
-        "control_type": "onoff",
+        "frequency": 1000,
+        "default_duty": 80,
+        "control_type": "pwm",
     },
     "actuator_02": {
         "label": "진동 모터 (설치 위치 미정)",

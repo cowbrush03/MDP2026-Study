@@ -43,6 +43,7 @@ export default function Page() {
     connected,
     setActuator,
     onVision,
+    onSlotChange,
   } = useScenario();
 
   const [currentTime, setCurrentTime] = useState("");
@@ -53,14 +54,20 @@ export default function Page() {
   const [controlError, setControlError] = useState<string | null>(null);
 
   const feedback = useCallback((targets: FeedbackTarget[]) => {
-    for (const target of targets) {
-      const slot = target === "BACKREST" ? "actuator_02" : "actuator_03";
+    if (targets.length) {
+      // 현재 실기기는 모터 한 개: 자세·졸음을 같은 모터로 한 번만 전달한다.
+      const slot = "actuator_02";
       // duration(ms)는 백엔드가 처리하므로 화면을 닫아도 진동이 종료된다.
-      void setActuator(slot, "on", { duty: 70, duration: 1200 })
+      void setActuator(slot, "on", { duty: 40, duration: 1200 })
         .then((ok) => { if (!ok) setControlError("진동 장치 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
     }
   }, [setActuator]);
+
+  useEffect(() => onSlotChange("actuator_01", (slot) => {
+    if (slot.desired_state === "on" || slot.desired_state === "off")
+      setLedOn(slot.desired_state === "on");
+  }), [onSlotChange]);
 
   const {
     studyState, studySeconds, startTime, endTime, detectionLogs, lastDetection,
@@ -82,7 +89,7 @@ export default function Page() {
   };
 
   const stopVibration = () => {
-    for (const slot of ["actuator_02", "actuator_03"]) {
+    for (const slot of ["actuator_02"]) {
       void setActuator(slot, "off")
         .then((ok) => { if (!ok) setControlError("진동 종료 요청에 실패했습니다."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));

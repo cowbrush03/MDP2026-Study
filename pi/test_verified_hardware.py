@@ -16,13 +16,19 @@ from test_slot_daemon import FakeBackend
 
 
 class VerifiedHardwareTests(unittest.TestCase):
-    def test_led_uses_verified_active_high_output(self):
+    def test_led_pwm_brightness_changes_while_on(self):
         device = MagicMock()
-        with patch("drivers.digital_out.make_device", return_value=(device, False)) as make:
+        with patch("drivers.pwm_out.make_device", return_value=(device, False)) as make:
             driver = create_driver("actuator_01", SLOTS["actuator_01"])
-        make.assert_called_once_with("OutputDevice", 19, active_high=True, initial_value=False)
+        make.assert_called_once_with("PWMOutputDevice", 19, frequency=1000, initial_value=0)
         self.assertEqual(driver.apply("on"), "on")
-        device.on.assert_called_once()
+        self.assertEqual(device.value, 0.8)
+        driver.apply("on", {"brightness": 25})
+        self.assertEqual(device.value, 0.25)
+        driver.apply("on", {"brightness": 0})
+        self.assertEqual(device.value, 0)
+        driver.apply("on", {"duty": 60})
+        self.assertEqual(device.value, 0.6)
         self.assertEqual(driver.apply("off"), "off")
         driver.close()
         device.close.assert_called_once()
@@ -67,7 +73,7 @@ class VerifiedHardwareTests(unittest.TestCase):
         backend.command("actuator_01", "on")
         backend.command("actuator_02", "on", {"duty": 40})
         daemon.tick(1001)
-        self.assertEqual(daemon.drivers["actuator_01"].device.value, 1)
+        self.assertEqual(daemon.drivers["actuator_01"].device.value, 0.8)
         self.assertEqual(daemon.drivers["actuator_02"].device.value, 0.4)
         self.assertEqual(backend.reported("actuator_02")[-1]["state"], "on")
         self.assertEqual(backend.reported("sensor_01")[-1]["unit"], "cm")

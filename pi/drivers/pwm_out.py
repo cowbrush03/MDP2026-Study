@@ -40,7 +40,7 @@ class Driver(ActuatorDriver):
             self._state = "off"
             return "off"
 
-        level = self.number_from(value, "duty", self.default_level, "level")
+        level = self.number_from(value, "duty", self.default_level, "level", "brightness")
         level = max(self.min_level, min(100.0, level))
         self.device.value = level / 100.0
         reflected = self.reflected(state)

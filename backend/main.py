@@ -31,6 +31,7 @@ from routers.vision import router as vision_router
 from routers.daylog import router as daylog_router
 from services.rule_engine import rule_engine
 from services.device_control import shutdown_device_controls
+from services.seat_lighting import seat_lighting
 from websocket_manager import ws_manager
 
 
@@ -72,11 +73,13 @@ async def lifespan(app: FastAPI):
         rule_engine.run_scheduler(float(os.getenv("RULE_TICK_SECONDS", "20")))
     )
 
+    lighting_task = asyncio.create_task(seat_lighting.run())
     try:
         yield
     finally:
         rule_task.cancel()
-        await asyncio.gather(rule_task, return_exceptions=True)
+        lighting_task.cancel()
+        await asyncio.gather(rule_task, lighting_task, return_exceptions=True)
         await shutdown_device_controls()
 
 
