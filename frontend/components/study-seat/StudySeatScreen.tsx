@@ -137,7 +137,7 @@ export function StudySeatScreen(props: Props) {
         <footer className={styles.footer}>
           <button className={styles.settingsButton} aria-label="개발자 모드" title="개발자 모드" onClick={() => setShowDeveloper(true)}><Settings size={23} aria-hidden="true" /></button>
           {studyState === "finished" && <span className={styles.footerNote}>AI 스마트 학습 좌석</span>}
-          {studyState === "studying" && <button className={styles.finishButton} onClick={props.onFinish}><Square size={21} aria-hidden="true" />학습 종료</button>}
+          {studyState === "studying" && <button className={`${styles.finishButton} ${styles.endSessionButton}`} onClick={props.onFinish}><Square size={20} fill="currentColor" aria-hidden="true" />학습 종료</button>}
           {studyState === "finished" && <button className={styles.finishButton} onClick={props.onReset}>처음으로<ArrowRight size={24} aria-hidden="true" /></button>}
         </footer>
       </div>
@@ -149,15 +149,17 @@ export function StudySeatScreen(props: Props) {
 function LightControls({ on, brightness, toggle, change }: Props["light"]) {
   return (
     <section className={styles.lightPanel} aria-label="학습 조명" data-on={on}>
-        <button type="button" role="switch" aria-checked={on} aria-label="학습 조명 전원" onClick={toggle} className={styles.powerButton}>
-          <Lightbulb size={28} strokeWidth={1.6} aria-hidden="true" />
+        <button type="button" role="switch" aria-checked={on} aria-label="학습 조명 전원" title={on ? "조명 끄기" : "조명 켜기"} onClick={toggle} className={styles.powerButton}>
+          <Lightbulb size={25} strokeWidth={1.7} aria-hidden="true" />
+          <span>{on ? "켜짐" : "꺼짐"}</span>
+          <span className={styles.switchTrack} aria-hidden="true"><span /></span>
         </button>
         <label className={styles.rangeWrap}>
           <span className={styles.srOnly}>조명 밝기</span>
-          <input type="range" min={0} max={100} step={1} value={brightness} onChange={(event) => change(Number(event.target.value))}
+          <input type="range" min={0} max={100} step={1} value={brightness} disabled={!on} onChange={(event) => { if (on) change(Number(event.target.value)); }}
             aria-valuetext={`${brightness}퍼센트`} style={{ "--brightness": `${brightness}%` } as CSSProperties} />
         </label>
-        <output className={styles.brightnessValue} aria-label="설정 밝기">{brightness}<small>%</small></output>
+        <output className={styles.brightnessValue} aria-label={on ? "설정 밝기" : "조명 꺼짐"}>{on ? brightness : "—"}{on && <small>%</small>}</output>
     </section>
   );
 }

@@ -124,8 +124,9 @@ export default function Page() {
   };
 
   const changeBrightness = (value: number) => {
+    if (!ledOn) return;
     setBrightness(value);
-    if (ledOn) controlLed(true, value);
+    controlLed(true, value);
   };
 
 
