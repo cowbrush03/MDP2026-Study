@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Clock3,
   Lightbulb,
@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useScenario } from "../lib/scenario";
+import { LatestCommandQueue } from "../lib/latestCommandQueue";
 
 import { useStudySeat } from "../scenarios/useStudySeat";
 import type { FeedbackTarget, StudyState } from "../scenarios/studySeatEngine";
@@ -52,6 +53,19 @@ export default function Page() {
   const [developerMode, setDeveloperMode] = useState(false);
   const [showDeveloperModal, setShowDeveloperModal] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
+  const ledCommands = useRef<LatestCommandQueue<{ on: boolean; level: number }> | null>(null);
+
+  useEffect(() => {
+    const queue = new LatestCommandQueue<{ on: boolean; level: number }>(async ({ on, level }) => {
+      const ok = await setActuator("actuator_01", on ? "on" : "off", { brightness: level });
+      if (!ok) setControlError("조명 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요.");
+    }, () => setControlError("조명 장치와 통신할 수 없습니다."));
+    ledCommands.current = queue;
+    return () => {
+      queue.dispose();
+      ledCommands.current = null;
+    };
+  }, [setActuator]);
 
   const feedback = useCallback((targets: FeedbackTarget[]) => {
     if (targets.length) {
@@ -83,9 +97,7 @@ export default function Page() {
   }, []);
 
   const controlLed = (on: boolean, level = brightness) => {
-    void setActuator("actuator_01", on ? "on" : "off", { brightness: level })
-      .then((ok) => { if (!ok) setControlError("조명 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
-      .catch(() => setControlError("조명 장치와 통신할 수 없습니다."));
+    ledCommands.current?.enqueue({ on, level });
   };
 
   const stopVibration = () => {

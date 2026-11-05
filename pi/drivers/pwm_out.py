@@ -7,8 +7,12 @@ slot_map.py 예시:
 
 백엔드에서 내려오는 값: {"duty": 70}  (부록F 3-1절 규약, 0~100)
                        {"level": 70} / {"value": 70} 도 같은 뜻으로 받아들입니다.
+                       LED 화면의 {"brightness": 70}도 지원합니다.
+transition_seconds: LED 밝기 전환 시간(0~0.5초). off는 전환 없이 즉시 적용합니다.
 """
 import logging
+import math
+import time
 from typing import Any, Dict, Optional
 
 from drivers.base import ActuatorDriver
@@ -24,6 +28,10 @@ class Driver(ActuatorDriver):
         super().__init__(slot_id, config)
         self.default_level = float(config.get("default_duty", config.get("default_level", 100)))
         self.min_level = float(config.get("min_level", 0))
+        # LED에만 사용한다. 모터는 기존처럼 즉시 반영한다.
+        self.transition_seconds = float(config.get("transition_seconds", 0))
+        if not math.isfinite(self.transition_seconds) or not 0 <= self.transition_seconds <= 0.5:
+            raise ValueError("transition_seconds는 0~0.5초여야 합니다.")
         self.device, self.simulated = make_device(
             "PWMOutputDevice",
             config["pin"],
@@ -42,7 +50,14 @@ class Driver(ActuatorDriver):
 
         level = self.number_from(value, "duty", self.default_level, "level", "brightness")
         level = max(self.min_level, min(100.0, level))
-        self.device.value = level / 100.0
+        target = level / 100.0
+        initial = float(self.device.value)
+        if self.transition_seconds and abs(initial - target) > 0.001:
+            steps = math.ceil(self.transition_seconds / 0.01)
+            for step in range(1, steps + 1):
+                self.device.value = initial + (target - initial) * step / steps
+                time.sleep(self.transition_seconds / steps)
+        self.device.value = target
         reflected = self.reflected(state)
         if self._state != reflected:
             logger.info(f"[{self.slot_id}] {self.label} → {reflected} (세기 {level:.0f}%)")

@@ -16,6 +16,7 @@ SLOTS = {
         "pin": 19,
         "frequency": 1000,
         "default_duty": 80,
+        "transition_seconds": 0.15,
         "control_type": "pwm",
     },
     "actuator_02": {

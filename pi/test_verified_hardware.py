@@ -17,7 +17,7 @@ from test_slot_daemon import FakeBackend
 
 class VerifiedHardwareTests(unittest.TestCase):
     def test_led_pwm_brightness_changes_while_on(self):
-        device = MagicMock()
+        device = MagicMock(value=0)
         with patch("drivers.pwm_out.make_device", return_value=(device, False)) as make:
             driver = create_driver("actuator_01", SLOTS["actuator_01"])
         make.assert_called_once_with("PWMOutputDevice", 19, frequency=1000, initial_value=0)
@@ -32,6 +32,24 @@ class VerifiedHardwareTests(unittest.TestCase):
         self.assertEqual(driver.apply("off"), "off")
         driver.close()
         device.close.assert_called_once()
+
+    def test_led_transitions_monotonically_and_off_is_immediate(self):
+        driver = create_driver("actuator_01", SLOTS["actuator_01"])
+        self.addCleanup(driver.close)
+        samples = []
+        with patch("drivers.pwm_out.time.sleep", side_effect=lambda _: samples.append(driver.device.value)):
+            driver.apply("on", {"brightness": 80})
+            self.assertGreater(len(samples), 1)
+            self.assertEqual(samples, sorted(samples))
+            self.assertEqual(driver.device.value, 0.8)
+            samples.clear()
+            driver.apply("on", {"brightness": 20})
+            self.assertEqual(samples, sorted(samples, reverse=True))
+            self.assertEqual(driver.device.value, 0.2)
+            samples.clear()
+            driver.apply("off")
+            self.assertEqual(samples, [])
+            self.assertEqual(driver.device.value, 0)
 
     def test_motor_pwm_matches_weak_and_full_power_tests(self):
         device = MagicMock()
