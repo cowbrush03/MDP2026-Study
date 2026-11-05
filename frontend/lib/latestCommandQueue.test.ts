@@ -30,7 +30,6 @@ test("짧은 간격의 슬라이더 값은 마지막 값까지 전송하고 실�
     if (value === 10) throw new Error("offline");
   }, (error) => { errors.push(error); }, 20);
   queue.enqueue(10);
-  await flush();
   queue.enqueue(20);
   queue.enqueue(80);
   assert.deepEqual(sent, [10]);
@@ -45,7 +44,6 @@ test("화면 종료 후 예약된 밝기 명령은 보내지 않는다", async (
   const queue = new LatestCommandQueue<number>(async (value) => { sent.push(value); },
     (error) => assert.fail(String(error)), 20);
   queue.enqueue(10);
-  await flush();
   queue.enqueue(80);
   queue.dispose();
   await wait(60);

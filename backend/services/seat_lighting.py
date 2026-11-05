@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class SeatLighting:
-    def __init__(self, absence_seconds: float = 60, freshness_seconds: float = 3):
+    def __init__(self, absence_seconds: float = 15, freshness_seconds: float = 3):
         if not math.isfinite(absence_seconds) or absence_seconds <= 0:
             raise ValueError("SEAT_LIGHT_OFF_AFTER_SECONDS must be positive and finite")
         self.absence_seconds = absence_seconds
@@ -60,4 +60,4 @@ class SeatLighting:
             self.turned_off = False
 
 
-seat_lighting = SeatLighting(float(os.getenv("SEAT_LIGHT_OFF_AFTER_SECONDS", "60")))
+seat_lighting = SeatLighting(float(os.getenv("SEAT_LIGHT_OFF_AFTER_SECONDS", "15")))

@@ -15,6 +15,7 @@ import {
 
 import { useScenario } from "../lib/scenario";
 import { LatestCommandQueue } from "../lib/latestCommandQueue";
+import { SeatLightMemory } from "../scenarios/seatLightMemory";
 
 import { useStudySeat } from "../scenarios/useStudySeat";
 import type { FeedbackTarget, StudyState } from "../scenarios/studySeatEngine";
@@ -54,6 +55,7 @@ export default function Page() {
   const [showDeveloperModal, setShowDeveloperModal] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const ledCommands = useRef<LatestCommandQueue<{ on: boolean; level: number }> | null>(null);
+  const pausedLight = useRef(new SeatLightMemory());
 
   useEffect(() => {
     const queue = new LatestCommandQueue<{ on: boolean; level: number }>(async ({ on, level }) => {
@@ -90,6 +92,10 @@ export default function Page() {
   } = useStudySeat(onVision, connected, feedback);
 
   useEffect(() => {
+    pausedLight.current.observe(studyState, { on: ledOn, level: brightness });
+  }, [studyState, ledOn, brightness]);
+
+  useEffect(() => {
     const updateClock = () => setCurrentTime(formatClock(new Date()));
     updateClock();
     const timer = window.setInterval(updateClock, 1000);
@@ -109,6 +115,7 @@ export default function Page() {
   };
 
   const startStudy = () => {
+    pausedLight.current.clear();
     setControlError(null);
     start();
     setLedOn(true);
@@ -116,10 +123,21 @@ export default function Page() {
   };
 
   const finishStudy = () => {
+    pausedLight.current.clear();
     finish();
     setLedOn(false);
     controlLed(false);
     stopVibration();
+  };
+
+  const resumeStudy = () => {
+    if (!resume()) return;
+    const saved = pausedLight.current.forResume();
+    if (saved) {
+      setLedOn(saved.on);
+      setBrightness(saved.level);
+      controlLed(saved.on, saved.level);
+    }
   };
 
   const toggleLed = () => {
@@ -448,7 +466,7 @@ export default function Page() {
           </p>
           <p className="mt-3 text-sm text-white/40">{status}</p>
           <p className="my-10 text-6xl font-black sm:text-8xl">{formatTime(studySeconds)}</p>
-          <button type="button" onClick={resume} disabled={!canResume}
+          <button type="button" onClick={resumeStudy} disabled={!canResume}
             className="min-h-28 w-full rounded-3xl bg-white px-8 py-6 text-3xl font-bold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-30">
             {resuming ? "자세 보정 중" : "학습 재개"}
           </button>
