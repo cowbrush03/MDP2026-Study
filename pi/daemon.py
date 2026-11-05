@@ -9,7 +9,7 @@
 
 하는 일
  1. 부팅 시 배치표를 `POST /api/v1/devices/register`로 등록 (exclusive: true)
- 2. 기본 0.2초 주기로 `GET /api/v1/devices/desired-states` → 드라이버에 반영
+ 2. 기본 1초 주기로 `GET /api/v1/devices/desired-states` → 드라이버에 반영
  3. 반영 결과와 센서값을 `POST /api/v1/devices/states`로 일괄 보고
  4. 보고 실패 시 다음 회차에 재시도, 30초마다 전체 재동기화
  5. GPIO가 없는 PC에서는 흉내내기 부품으로 자동 대체 — **프로그램이 죽지 않습니다**
@@ -53,7 +53,7 @@ from slot_config import load_slot_map             # noqa: E402
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 DEVICE_API_KEY = os.getenv("DEVICE_API_KEY", "")
-POLL_INTERVAL_SECONDS = float(os.getenv("POLL_INTERVAL_SECONDS", "0.2"))
+POLL_INTERVAL_SECONDS = float(os.getenv("POLL_INTERVAL_SECONDS", "1.0"))
 RESYNC_INTERVAL_SECONDS = float(os.getenv("RESYNC_INTERVAL_SECONDS", "30"))
 REGISTER_RETRY_SECONDS = float(os.getenv("REGISTER_RETRY_SECONDS", "10"))
 
