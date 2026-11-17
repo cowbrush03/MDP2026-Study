@@ -23,15 +23,16 @@ FACE_LEFT, FACE_RIGHT = 234, 454
 LEFT_EYE_CENTER, RIGHT_EYE_CENTER = 33, 263
 
 SENSITIVITY_PROFILES = {
+    # 기본값. 책을 보며 고개를 숙이는 동작이 잦아서 아래로 내려가는 기준을 특히 넉넉하게 둔다.
     "relaxed": {
-        "ear": 0.18, "drowsy": 2.5, "drop": 0.16, "severe_drop": 0.32,
-        "forward": 1.28, "lateral": 0.30, "tilt": 18.0,
-        "hold": 1.3,
+        "ear": 0.18, "drowsy": 2.5, "drop": 0.22, "severe_drop": 0.42,
+        "forward": 1.32, "lateral": 0.34, "tilt": 20.0,
+        "hold": 2.0,
     },
     "normal": {
-        "ear": 0.21, "drowsy": 2.0, "drop": 0.12, "severe_drop": 0.25,
-        "forward": 1.18, "lateral": 0.22, "tilt": 12.0,
-        "hold": 0.8,
+        "ear": 0.21, "drowsy": 2.0, "drop": 0.16, "severe_drop": 0.32,
+        "forward": 1.22, "lateral": 0.25, "tilt": 14.0,
+        "hold": 1.2,
     },
     "sensitive": {
         "ear": 0.23, "drowsy": 1.5, "drop": 0.09, "severe_drop": 0.20,

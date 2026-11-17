@@ -10,7 +10,13 @@ import { SeatLightMemory } from "../scenarios/seatLightMemory";
 import { useStudySeat } from "../scenarios/useStudySeat";
 import { useStudyResult } from "../scenarios/useStudyResult";
 import type { FeedbackTarget } from "../scenarios/studySeatEngine";
-import { FEEDBACK_SLOTS, feedbackSlots } from "../scenarios/studySeatEngine";
+import { FEEDBACK_SLOTS } from "../scenarios/studySeatEngine";
+
+// 졸음(방석)은 깨우는 것이 목적이라 자세(등받이)보다 세고 길게 진동한다.
+const FEEDBACK_VIBRATION: Record<FeedbackTarget, { duty: number; duration: number }> = {
+  BACKREST: { duty: 40, duration: 1200 },
+  SEAT_CUSHION: { duty: 85, duration: 1500 },
+};
 
 const formatClock = (date: Date) => {
   return date.toLocaleTimeString("ko-KR", {
@@ -26,6 +32,7 @@ export default function Page() {
     connected,
     setActuator,
     onVision,
+    onSensor,
     onSlotChange,
   } = useScenario();
 
@@ -49,9 +56,9 @@ export default function Page() {
   }, [setActuator]);
 
   const feedback = useCallback((targets: FeedbackTarget[]) => {
-    for (const slot of feedbackSlots(targets)) {
+    for (const target of new Set(targets)) {
       // duration(ms)는 백엔드가 처리하므로 화면을 닫아도 진동이 종료된다.
-      void setActuator(slot, "on", { duty: 40, duration: 1200 })
+      void setActuator(FEEDBACK_SLOTS[target], "on", FEEDBACK_VIBRATION[target])
         .then((ok) => { if (!ok) setControlError("진동 장치 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
     }
@@ -64,9 +71,10 @@ export default function Page() {
 
   const {
     studyState, studySeconds, detectionLogs, lastDetection,
-    counting, canResume, resuming, calibrationError, retryCalibration,
-    status, start, resume, finish, reset, inject,
-  } = useStudySeat(onVision, connected, feedback);
+    counting, canResume, resuming, recalibrating, manualPause, slumped, canRecalibrate,
+    calibrationError, retryCalibration,
+    status, start, pause, resume, recalibrate, finish, reset, inject,
+  } = useStudySeat(onVision, onSensor, connected, feedback);
 
   useEffect(() => {
     pausedLight.current.observe(studyState, { on: ledOn, level: brightness });
@@ -130,6 +138,11 @@ export default function Page() {
     }
   };
 
+  const pauseStudy = () => {
+    pause();
+    stopVibration();
+  };
+
   const toggleLed = () => {
     const next = !ledOn;
     setLedOn(next);
@@ -162,13 +175,17 @@ export default function Page() {
     ).length;
 
   return <StudySeatScreen
-    session={{ studyState, studySeconds, counting, canResume, resuming, status, lastDetection }}
+    session={{
+      studyState, studySeconds, counting, canResume, resuming, recalibrating, manualPause,
+      slumped, canRecalibrate, status, lastDetection,
+    }}
     connected={connected} currentTime={currentTime}
     light={{ on: ledOn, brightness, toggle: toggleLed, change: changeBrightness }}
     controlError={controlError} calibrationError={calibrationError}
     postureCount={postureCount} drowsinessCount={drowsinessCount} qrUrl={result.qrUrl}
     resultSaving={result.saving} resultError={result.error} resultExpiresAt={result.expiresAt} onResultRetry={result.retry}
     onStart={startStudy} onResume={resumeStudy} onFinish={finishStudy} onRetry={retryCalibration}
+    onPause={pauseStudy} onRecalibrate={recalibrate}
     onTest={inject}
     onCancel={() => {
       reset();

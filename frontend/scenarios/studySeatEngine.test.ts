@@ -125,6 +125,106 @@ test("자세 보정·유휴·부재 중에는 경고 로그와 진동을 만들�
   assert.deepEqual(state.snapshot(200).detectionLogs, []);
 });
 
+test("일시정지 버튼은 시간을 멈추고 재개 시 자세를 다시 보정한다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  const paused = state.pauseManually(2000);
+  assert.equal(paused.studyState, "paused");
+  assert.equal(paused.manualPause, true);
+  assert.equal(paused.studySeconds, 2);
+  state.receive(telemetry(), 2500, at);
+  assert.equal(state.tick(5000).studySeconds, 2);
+  assert.equal(state.snapshot(5000).canResume, true);
+  assert.equal(state.resume(5000, "resume-1").studyState, "calibrating");
+  state.receive(telemetry({ calibration_id: "old", calibration_ready: true }), 5500, at);
+  assert.equal(state.snapshot(5500).studyState, "calibrating");
+  state.receive(telemetry({ calibration_id: "resume-1", calibration_ready: true }), 6000, at);
+  assert.equal(state.snapshot(6000).studyState, "studying");
+  assert.equal(state.snapshot(6000).manualPause, false);
+  assert.equal(state.tick(7000).studySeconds, 3);
+});
+
+test("학습 중 자세 재보정은 기준을 새로 잡은 뒤 같은 세션을 이어간다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receive(telemetry({ posture_status: "TURTLE_NECK" }), 1000, at);
+  assert.equal(state.snapshot(1000).canRecalibrate, true);
+  const recal = state.recalibrate(2000, "recal-1");
+  assert.equal(recal.studyState, "calibrating");
+  assert.equal(recal.recalibrating, true);
+  assert.equal(recal.lastDetection, null);
+  state.receive(telemetry({ calibration_id: "recal-1", calibration_ready: true }), 3000, at);
+  const after = state.snapshot(3000);
+  assert.equal(after.studyState, "studying");
+  assert.equal(after.recalibrating, false);
+  assert.equal(after.startTime, at);
+  assert.equal(after.detectionLogs.length, 1);
+  assert.equal(state.tick(4000).studySeconds, 3);
+});
+
+test("얼굴이 보이지 않을 때는 자세 재보정을 시작하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receive(telemetry({ face_visible: false, posture_status: "UNKNOWN",
+    posture_reasons: ["FACE_NOT_VISIBLE"] }), 500, at);
+  assert.equal(state.snapshot(500).canRecalibrate, false);
+  assert.equal(state.recalibrate(600, "x").studyState, "studying");
+});
+
+const faceLost = (occupied: boolean) => telemetry({ is_occupied: occupied, face_visible: false,
+  posture_status: "UNKNOWN", posture_reasons: ["FACE_NOT_VISIBLE"] });
+
+test("얼굴이 사라져도 초음파 거리가 100cm 이하이면 자세 경고를 띄우고 학습을 이어간다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receiveDistance(60, 500, at);
+  assert.deepEqual(state.receive(faceLost(true), 1000, at), []);
+  assert.deepEqual(state.receiveDistance(60, 2000, at), []);
+  assert.deepEqual(state.receiveDistance(65, 2500, at), ["BACKREST"]);
+  const warned = state.snapshot(2500);
+  assert.equal(warned.lastDetection, "posture");
+  assert.equal(warned.slumped, true);
+  assert.equal(warned.detectionLogs.length, 1);
+  // 비전이 자리 비움으로 넘겨도 거리가 가까우면 일시정지하지 않고 경고를 다시 보내지 않는다.
+  state.receive(faceLost(true), 3500, at);
+  assert.deepEqual(state.receive(faceLost(false), 4500, at), []);
+  state.receiveDistance(70, 4600, at);
+  const kept = state.tick(5000);
+  assert.equal(kept.studyState, "studying");
+  assert.equal(kept.counting, true);
+  assert.equal(kept.studySeconds, 5);
+  // 얼굴이 돌아오면 경고가 풀린다.
+  state.receive(telemetry(), 5200, at);
+  assert.equal(state.snapshot(5200).lastDetection, null);
+});
+
+test("얼굴이 사라지고 거리가 멀거나 센서가 없으면 기존처럼 자리 비움으로 일시정지한다", () => {
+  const far = session();
+  far.receive(telemetry(), 0, at);
+  far.receive(faceLost(true), 1000, at);
+  assert.deepEqual(far.receiveDistance(150, 3000, at), []);
+  far.receive(faceLost(false), 4000, at);
+  assert.equal(far.snapshot(4000).studyState, "paused");
+  assert.deepEqual(far.snapshot(4000).detectionLogs, []);
+
+  const none = session();
+  none.receive(telemetry(), 0, at);
+  none.receive(faceLost(true), 1000, at);
+  none.receive(faceLost(false), 4000, at);
+  assert.equal(none.snapshot(4000).studyState, "paused");
+});
+
+test("거리 센서 값이 끊기면 가까웠던 마지막 값으로 착석을 유지하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receiveDistance(60, 500, at);
+  state.receive(faceLost(true), 2000, at);
+  state.receive(faceLost(false), 3000, at);
+  assert.equal(state.snapshot(3000).studyState, "studying");
+  state.receive(faceLost(false), 3600, at);
+  assert.equal(state.snapshot(3600).studyState, "paused");
+});
+
 test("세션 재시작 시 로그·순공 시간·경고를 초기화한다", () => {
   const state = session();
   state.receive(telemetry(), 0, at);

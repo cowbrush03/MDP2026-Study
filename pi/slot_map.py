@@ -2,7 +2,7 @@
 
 LED_test2.py / led_test.py: GPIO 19 (밝기 조절을 위해 PWM으로 확장)
 motor_test.py / motor_weak.py: GPIO 18, PWM 1000Hz, 기본 세기 40%
-추가 진동 모터: GPIO 17, PWM 1000Hz, 기본 세기 40%
+추가 진동 모터: GPIO 17, PWM 1000Hz, 기본 세기 85% (졸음 깨우기용으로 더 세게)
 ultrasonic_test2.py: Trigger 23 / Echo 24, 최대 2m
 
 등받이 모터는 GPIO 18, 방석 모터는 GPIO 17로 연결합니다.
@@ -35,7 +35,7 @@ SLOTS = {
         "driver": "pwm_out",
         "pin": 17,
         "frequency": 1000,
-        "default_duty": 40,
+        "default_duty": 85,
         "control_type": "pwm",
     },
     "sensor_01": {
