@@ -29,6 +29,7 @@ from routers.logs import router as logs_router
 from routers.slots import router as slots_router
 from routers.vision import router as vision_router
 from routers.daylog import router as daylog_router
+from routers.study_result import router as study_result_router
 from services.rule_engine import rule_engine
 from services.device_control import shutdown_device_controls
 from services.seat_lighting import seat_lighting
@@ -158,6 +159,7 @@ def _default_error_code(status_code: int) -> str:
         404: "NOT_FOUND",
         405: "METHOD_NOT_ALLOWED",
         409: "CONFLICT",
+        410: "GONE",
         422: "VALIDATION_ERROR",
         503: "SERVICE_UNAVAILABLE",
     }.get(status_code, "INTERNAL_ERROR")
@@ -169,6 +171,7 @@ app.include_router(vision_router)
 app.include_router(logs_router)
 app.include_router(slots_router)   # 학습 좌석 슬롯·배치 통신·규칙
 app.include_router(daylog_router)  # 오늘로그 사용자 인증·QR 저장·통계
+app.include_router(study_result_router)
 
 
 @app.get("/health")

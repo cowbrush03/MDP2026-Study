@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import unittest
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -52,6 +53,7 @@ class SQLiteCursor:
         self.cursor.close()
 
     def execute(self, sql, params=()):
+        sql = sql.replace(" FOR UPDATE", "")
         try:
             return self.cursor.execute(sql.replace("%s", "?"), params)
         except sqlite3.IntegrityError as exc:
@@ -110,6 +112,7 @@ class DaylogTest(unittest.TestCase):
                 ddl = re.sub(r",\s*INDEX[^\n]+", "", ddl)
                 ddl = ddl.replace("BIGINT AUTO_INCREMENT PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
                 ddl = ddl.replace("CURRENT_TIMESTAMP(6)", "CURRENT_TIMESTAMP")
+                ddl = ddl.replace(" CHARACTER SET ascii COLLATE ascii_bin", "")
                 cls.connection.execute(ddl.replace("ENGINE=InnoDB", ""))
         cls.repository_patch = patch.object(repository, "get_db_connection", cls.transaction)
         cls.repository_patch.start()
@@ -143,7 +146,7 @@ class DaylogTest(unittest.TestCase):
     def setUp(self):
         with self.transaction() as conn:
             with conn.cursor() as cursor:
-                for table in ("detection_logs", "study_sessions", "users"):
+                for table in ("pending_study_results", "detection_logs", "study_sessions", "users"):
                     cursor.execute(f"DELETE FROM {table}")
         self.user = repository.create_user("student@example.com", self.password_hash, "홍길동")
         self.other = repository.create_user("other@example.com", self.password_hash, "다른 사용자")
@@ -341,6 +344,127 @@ class DaylogTest(unittest.TestCase):
         normalize = lambda value: " ".join(value.split()).rstrip(";")
         for ddl in DAYLOG_TABLES:
             self.assertIn(normalize(ddl), normalize(sql))
+
+    def pending(self, creation_id=None, result=None):
+        payload = {**QR, "drowsiness_count": 1, "posture_warning_count": 1}
+        return self.client.post("/api/v1/study-results", headers=self.headers, json={
+            "creation_id": creation_id or str(uuid4()), "result": result or payload,
+        })
+
+    def claim(self, result_id, headers=None):
+        return self.client.post(f"/api/v1/me/study-results/{result_id}/claim",
+                                headers=self.headers if headers is None else headers)
+
+    def test_pending_public_preview_claim_and_immediate_result(self):
+        response = self.pending()
+        self.assertEqual(response.status_code, 201, response.text)
+        reference = response.json()["data"]
+        result_id = reference["result_id"]
+        self.assertRegex(result_id, r"^[A-Za-z0-9_-]{43}$")
+        self.assertNotIn("detection_logs", reference)
+        self.assertEqual(self.daily().json()["data"]["session_count"], 0)
+        preview = self.client.get(f"/api/v1/study-results/{result_id}")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.headers["cache-control"], "no-store")
+        self.assertEqual(preview.json()["data"]["result"]["total_study_seconds"], 8)
+        self.assertEqual(self.claim(result_id, {}).status_code, 401)
+        claimed = self.claim(result_id)
+        self.assertEqual(claimed.status_code, 200, claimed.text)
+        saved = claimed.json()["data"]
+        self.assertEqual(len(saved["detection_logs"]), 2)
+        again = self.claim(result_id)
+        self.assertEqual(again.json()["data"], saved)
+        self.assertEqual(self.daily().json()["data"]["session_count"], 1)
+        self.assertEqual(self.claim(result_id, self.other_headers).status_code, 409)
+        self.assertEqual(self.client.get(f"/api/v1/study-results/{result_id}").status_code, 410)
+        session_path = f"/api/v1/me/sessions/{saved['session_id']}"
+        self.assertEqual(self.client.get(session_path, headers=self.headers).json()["data"], saved)
+        self.assertEqual(self.client.get(session_path, headers=self.other_headers).status_code, 404)
+        with self.transaction() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT payload_json FROM pending_study_results WHERE result_id=%s", (result_id,))
+                self.assertIsNone(cursor.fetchone()["payload_json"])
+
+    def test_pending_creation_retry_is_idempotent(self):
+        creation_id = str(uuid4())
+        first = self.pending(creation_id).json()["data"]
+        self.assertEqual(self.pending(creation_id).json()["data"], first)
+        other = {**QR, "total_study_seconds": 7, "drowsiness_count": 1, "posture_warning_count": 1}
+        self.assertEqual(self.pending(creation_id, other).status_code, 409)
+
+    def test_pending_expiry_and_cleanup_do_not_delete_saved_sessions(self):
+        result_id = self.pending().json()["data"]["result_id"]
+        saved = self.claim(result_id).json()["data"]
+        with self.transaction() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE pending_study_results SET expires_at=%s WHERE result_id=%s",
+                               (datetime(2000, 1, 1), result_id))
+        self.assertEqual(self.client.get(f"/api/v1/study-results/{result_id}").status_code, 410)
+        self.assertEqual(self.claim(result_id).status_code, 410)
+        self.assertEqual(self.pending().status_code, 201)
+        self.assertEqual(self.client.get(f"/api/v1/study-results/{result_id}").status_code, 404)
+        self.assertEqual(self.daily().json()["data"]["sessions"][0]["session_id"], saved["session_id"])
+
+    def test_pending_claim_failure_rolls_back_and_can_retry(self):
+        result_id = self.pending().json()["data"]["result_id"]
+        original = repository._insert_session
+        def fail_after_insert(cursor, session_id, user_id, data):
+            original(cursor, session_id, user_id, data)
+            raise pymysql.OperationalError(2003, "simulated failure")
+        with patch.object(repository, "_insert_session", side_effect=fail_after_insert):
+            self.assertEqual(self.claim(result_id).status_code, 503)
+        self.assertEqual(self.daily().json()["data"]["session_count"], 0)
+        self.assertEqual(self.client.get(f"/api/v1/study-results/{result_id}").status_code, 200)
+        self.assertEqual(self.claim(result_id).status_code, 200)
+
+    def test_pending_validation_and_database_errors(self):
+        self.assertEqual(self.pending(result=QR).status_code, 422)  # counts do not match logs
+        payload = {**QR, "drowsiness_count": 1, "posture_warning_count": 1}
+        for changed in ({"end_time": "2026-10-20T07:00:00Z"}, {"total_study_seconds": 100},
+                        {"start_time": "2026-10-20T07:11:36Z", "total_study_seconds": 0}):
+            self.assertEqual(self.pending(result={**payload, **changed}).status_code, 422)
+        self.assertEqual(self.claim("bad").status_code, 422)
+        self.assertEqual(self.claim("a" * 43).status_code, 404)
+        with patch.object(repository, "create_pending_result", side_effect=pymysql.OperationalError(2003, "secret")):
+            self.assertEqual(self.pending().status_code, 503)
+
+    def test_pending_kiosk_auth_is_enforced_when_configured(self):
+        with patch.dict(os.environ, {"SUPABASE_JWT_SECRET": "configured"}):
+            response = self.client.post("/api/v1/study-results", json={
+                "creation_id": str(uuid4()), "result": {**QR, "drowsiness_count": 1, "posture_warning_count": 1},
+            })
+        self.assertEqual(response.status_code, 401)
+
+    def test_pending_concurrent_claims_keep_one_owner(self):
+        result_id = self.pending().json()["data"]["result_id"]
+        @contextmanager
+        def independent_transaction():
+            conn = pymysql.connect(**{
+                **_get_connection_params(include_db=False), "database": self.database_name,
+            })
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        barrier = threading.Barrier(2)
+        def claim(headers):
+            barrier.wait(timeout=5)
+            response = self.claim(result_id, headers)
+            return response.status_code
+        # MySQL uses separate connections so FOR UPDATE is exercised, not a Python mutex.
+        factory = independent_transaction if self.mysql else self.transaction
+        with patch.object(repository, "get_db_connection", factory):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = list(pool.map(claim, [self.headers, self.other_headers]))
+        self.assertEqual(sorted(outcomes), [200, 409])
+        with self.transaction() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) AS n FROM study_sessions")
+                self.assertEqual(cursor.fetchone()["n"], 1)
 
 
 if __name__ == "__main__":

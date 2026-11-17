@@ -34,4 +34,19 @@ DAYLOG_TABLES = (
       INDEX idx_detection_session_time (session_id, time)
     ) ENGINE=InnoDB
     """,
+    """
+    CREATE TABLE IF NOT EXISTS pending_study_results (
+      result_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+      creation_id CHAR(36) NOT NULL UNIQUE,
+      payload_json JSON NULL,
+      payload_hash CHAR(64) NOT NULL,
+      expires_at DATETIME(6) NOT NULL,
+      claimed_at DATETIME(6) NULL,
+      claimed_user_id VARCHAR(40) NULL,
+      session_id VARCHAR(40) NULL,
+      FOREIGN KEY (claimed_user_id) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (session_id) REFERENCES study_sessions(id) ON DELETE SET NULL,
+      INDEX idx_pending_expiry (expires_at)
+    ) ENGINE=InnoDB
+    """,
 )

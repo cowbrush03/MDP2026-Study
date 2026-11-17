@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "스마트 기상 시스템 대시보드",
-  description: "알람 피에조 부저 및 터치/카메라 센서 실시간 모니터링 및 제어 대시보드",
+  title: "스마트 학습 좌석",
+  description: "학습 시간 기록, 자세·졸음 감지와 조명 제어를 제공하는 스마트 학습 좌석",
 };
 
 export default function RootLayout({

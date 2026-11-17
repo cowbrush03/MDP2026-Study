@@ -1,7 +1,7 @@
 // frontend에서 node --experimental-strip-types --test scenarios/studySeatEngine.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSeatTelemetry, StudySeatSession } from "./studySeatEngine.ts";
+import { feedbackSlots, parseSeatTelemetry, StudySeatSession } from "./studySeatEngine.ts";
 import type { VisionMessage } from "./studySeatEngine.ts";
 
 const at = "2026-11-03T07:00:00.000Z";
@@ -18,6 +18,22 @@ function session() {
   state.start(0);
   return state;
 }
+
+test("실제 비전 상태가 자세·졸음별 모터 슬롯으로 이어지고 지속 경고는 재전송하지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  const slots = (extra: Record<string, unknown>, now: number) =>
+    feedbackSlots(state.receive(telemetry(extra), now, at));
+  assert.deepEqual(slots({ posture_status: "TURTLE_NECK" }, 100), ["actuator_02"]);
+  assert.deepEqual(slots({ drowsiness_detected: true }, 200), ["actuator_03"]);
+  slots({}, 300);
+  const both = { posture_status: "TURTLE_NECK", drowsiness_detected: true };
+  assert.deepEqual(slots(both, 400), ["actuator_02", "actuator_03"]);
+  assert.deepEqual(slots(both, 500), []);
+  assert.deepEqual(slots({ ...both, is_occupied: false }, 600), []);
+  assert.deepEqual(feedbackSlots(["BACKREST", "BACKREST", "SEAT_CUSHION"]),
+    ["actuator_02", "actuator_03"]);
+});
 
 test("타 좌석/다른 이벤트/잘못된 계약은 무시하고 졸음·자세를 독립 해석한다", () => {
   assert.equal(parseSeatTelemetry(telemetry({ seat_id: "SEAT_02" }), at), null);
