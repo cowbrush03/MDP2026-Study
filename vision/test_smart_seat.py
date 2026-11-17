@@ -120,6 +120,36 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertGreater(relaxed["forward"], normal["forward"])
         self.assertGreater(relaxed["hold"], normal["hold"])
 
+    def test_looking_down_needs_lower_ear_and_longer_closure(self) -> None:
+        self.update(0.0)
+        # 고개를 숙여 눈꺼풀이 덮여 보이는 정도(EAR 0.17)는 졸음이 아니다.
+        down = {"nose_y": 0.40 + 0.30 * 0.12, "ear": 0.17}
+        self.update(1.0, **down)
+        self.assertFalse(self.update(10.0, **down).drowsiness_detected)
+        # 시선만 아래로 내려도(gaze_down) 같은 기준을 쓴다.
+        self.update(11.0)
+        self.update(12.0, ear=0.17, gaze_down=0.7)
+        self.assertFalse(self.update(20.0, ear=0.17, gaze_down=0.7).drowsiness_detected)
+        # 아래를 보면서 정말 눈을 감으면 기본 시간의 2배가 지난 뒤 졸음으로 본다.
+        closed = {"nose_y": 0.40 + 0.30 * 0.12, "ear": 0.08}
+        self.update(21.0, **closed)
+        self.assertFalse(self.update(24.5, **closed).drowsiness_detected)
+        self.assertTrue(self.update(25.1, **closed).drowsiness_detected)
+
+    def test_front_facing_eye_closure_keeps_original_timing(self) -> None:
+        self.update(0.0)
+        self.update(1.0, ear=0.17, gaze_down=0.1)
+        self.assertTrue(self.update(3.1, ear=0.17, gaze_down=0.1).drowsiness_detected)
+
+    def test_personal_open_eye_baseline_lowers_threshold_for_narrow_eyes(self) -> None:
+        tracker = SeatStateTracker(calibration_seconds=0.5, measurement_alpha=1.0)
+        narrow = {**self.normal, "ear": 0.22}
+        tracker.update(now=0.0, **narrow)
+        tracker.update(now=0.6, **narrow)
+        # 기본 기준 0.21보다 낮지만 본인 뜬 눈(0.22)의 75%(0.165)보다 높으면 졸음이 아니다.
+        tracker.update(now=1.0, **{**narrow, "ear": 0.19})
+        self.assertFalse(tracker.update(now=5.0, **{**narrow, "ear": 0.19}).drowsiness_detected)
+
     def test_relaxed_profile_allows_deeper_head_drop(self) -> None:
         p = SENSITIVITY_PROFILES["relaxed"]
         tracker = SeatStateTracker(
