@@ -6,10 +6,13 @@
  * - MySQL JSON 컬럼은 상황에 따라 문자열로 올 수 있으므로 안전하게 객체로 되돌린다.
  */
 
+// 주소를 지정하지 않으면 화면을 연 주소의 호스트에서 8000번 포트를 백엔드로 쓴다.
+// 서버 IP가 바뀌어도 .env.local을 고치지 않아도 된다.
+const pageHost = typeof window === "undefined" ? "localhost" : window.location.hostname;
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_BASE_URL || `http://${pageHost}:8000`;
 export const WS_URL =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
+  process.env.NEXT_PUBLIC_WS_URL || `ws://${pageHost}:8000/ws`;
 
 /** 백엔드 에러 응답에서 사람이 읽을 메시지를 뽑아낸다. */
 export function extractErrorMessage(body: unknown, fallback = "알 수 없는 오류"): string {
