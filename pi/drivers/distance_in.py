@@ -28,11 +28,15 @@ class Driver(SensorDriver):
         self.max_cm = float(config.get("max_distance_cm", 200))
         self.decimals = int(config.get("decimals", 1))
         self.deadband = float(config.get("deadband", 1.0))
+        sampling = {
+            key: config[key] for key in ("queue_len", "partial") if key in config
+        }
         self.device, self.simulated = make_device(
             "DistanceSensor",
             echo=config.get("echo_pin", config.get("echo")),
             trigger=config.get("trigger_pin", config.get("trigger")),
             max_distance=self.max_cm / 100.0,
+            **sampling,
         )
         self._born = time.time()
         self._phase = random.random() * math.tau

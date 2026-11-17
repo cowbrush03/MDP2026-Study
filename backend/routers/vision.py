@@ -14,6 +14,7 @@ from schemas.common import DataResponse
 from schemas.slot import DetectorReportRequest, VisionConfigUpdate
 from schemas.vision import VisionEventRequest
 from services.rule_engine import rule_engine
+from services.seat_lighting import seat_lighting
 from services.vision_config import get_vision_config, save_detectors, save_vision_config
 from websocket_manager import ws_manager
 
@@ -83,6 +84,8 @@ async def receive_vision_event(
     `extra`는 라벨 하나로 표현하기 어려운 값(좌석 번호·측정 점수 등)을 함께 보내는 곳입니다.
     **실시간 중계로만 가고 DB에는 저장되지 않습니다** — 나중에 다시 볼 이력은 `label`로 남기세요.
     """
+    seat_lighting.receive(payload.event_type, payload.label, payload.extra)
+
     # 1. DB 기록 (DB가 없으면 inserted_id가 None이고, 시스템은 계속 동작한다)
     inserted_id = await asyncio.to_thread(
         log_vision_event,

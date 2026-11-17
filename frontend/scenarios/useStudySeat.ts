@@ -55,7 +55,7 @@ export function useStudySeat(
     void requestCalibration(id);
   }, [requestCalibration]);
   const resume = useCallback(() => {
-    if (!session.current.snapshot(performance.now()).canResume) return;
+    if (!session.current.snapshot(performance.now()).canResume) return false;
     const id = newRequestId();
     const next = session.current.resume(performance.now(), id);
     setState(next);
@@ -63,6 +63,7 @@ export function useStudySeat(
       requestId.current = id;
       void requestCalibration(id);
     }
+    return next.studyState === "calibrating";
   }, [requestCalibration]);
   const retryCalibration = useCallback(() => {
     if (requestId.current) void requestCalibration(requestId.current);

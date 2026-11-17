@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Clock3,
   Lightbulb,
@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 
 import { useScenario } from "../lib/scenario";
+import { LatestCommandQueue } from "../lib/latestCommandQueue";
+import { SeatLightMemory } from "../scenarios/seatLightMemory";
 
 import { useStudySeat } from "../scenarios/useStudySeat";
 import type { FeedbackTarget, StudyState } from "../scenarios/studySeatEngine";
@@ -43,6 +45,7 @@ export default function Page() {
     connected,
     setActuator,
     onVision,
+    onSlotChange,
   } = useScenario();
 
   const [currentTime, setCurrentTime] = useState("");
@@ -51,22 +54,46 @@ export default function Page() {
   const [developerMode, setDeveloperMode] = useState(false);
   const [showDeveloperModal, setShowDeveloperModal] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
+  const ledCommands = useRef<LatestCommandQueue<{ on: boolean; level: number }> | null>(null);
+  const pausedLight = useRef(new SeatLightMemory());
+
+  useEffect(() => {
+    const queue = new LatestCommandQueue<{ on: boolean; level: number }>(async ({ on, level }) => {
+      const ok = await setActuator("actuator_01", on ? "on" : "off", { brightness: level });
+      if (!ok) setControlError("조명 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요.");
+    }, () => setControlError("조명 장치와 통신할 수 없습니다."));
+    ledCommands.current = queue;
+    return () => {
+      queue.dispose();
+      ledCommands.current = null;
+    };
+  }, [setActuator]);
 
   const feedback = useCallback((targets: FeedbackTarget[]) => {
-    for (const target of targets) {
-      const slot = target === "BACKREST" ? "actuator_02" : "actuator_03";
+    if (targets.length) {
+      // 현재 실기기는 모터 한 개: 자세·졸음을 같은 모터로 한 번만 전달한다.
+      const slot = "actuator_02";
       // duration(ms)는 백엔드가 처리하므로 화면을 닫아도 진동이 종료된다.
-      void setActuator(slot, "on", { duty: 70, duration: 1200 })
+      void setActuator(slot, "on", { duty: 40, duration: 1200 })
         .then((ok) => { if (!ok) setControlError("진동 장치 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
     }
   }, [setActuator]);
+
+  useEffect(() => onSlotChange("actuator_01", (slot) => {
+    if (slot.desired_state === "on" || slot.desired_state === "off")
+      setLedOn(slot.desired_state === "on");
+  }), [onSlotChange]);
 
   const {
     studyState, studySeconds, startTime, endTime, detectionLogs, lastDetection,
     counting, canResume, resuming, calibrationError, retryCalibration,
     status, start, resume, finish, reset, inject,
   } = useStudySeat(onVision, connected, feedback);
+
+  useEffect(() => {
+    pausedLight.current.observe(studyState, { on: ledOn, level: brightness });
+  }, [studyState, ledOn, brightness]);
 
   useEffect(() => {
     const updateClock = () => setCurrentTime(formatClock(new Date()));
@@ -76,13 +103,11 @@ export default function Page() {
   }, []);
 
   const controlLed = (on: boolean, level = brightness) => {
-    void setActuator("actuator_01", on ? "on" : "off", { brightness: level })
-      .then((ok) => { if (!ok) setControlError("조명 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
-      .catch(() => setControlError("조명 장치와 통신할 수 없습니다."));
+    ledCommands.current?.enqueue({ on, level });
   };
 
   const stopVibration = () => {
-    for (const slot of ["actuator_02", "actuator_03"]) {
+    for (const slot of ["actuator_02"]) {
       void setActuator(slot, "off")
         .then((ok) => { if (!ok) setControlError("진동 종료 요청에 실패했습니다."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
@@ -90,6 +115,7 @@ export default function Page() {
   };
 
   const startStudy = () => {
+    pausedLight.current.clear();
     setControlError(null);
     start();
     setLedOn(true);
@@ -97,10 +123,21 @@ export default function Page() {
   };
 
   const finishStudy = () => {
+    pausedLight.current.clear();
     finish();
     setLedOn(false);
     controlLed(false);
     stopVibration();
+  };
+
+  const resumeStudy = () => {
+    if (!resume()) return;
+    const saved = pausedLight.current.forResume();
+    if (saved) {
+      setLedOn(saved.on);
+      setBrightness(saved.level);
+      controlLed(saved.on, saved.level);
+    }
   };
 
   const toggleLed = () => {
@@ -429,7 +466,7 @@ export default function Page() {
           </p>
           <p className="mt-3 text-sm text-white/40">{status}</p>
           <p className="my-10 text-6xl font-black sm:text-8xl">{formatTime(studySeconds)}</p>
-          <button type="button" onClick={resume} disabled={!canResume}
+          <button type="button" onClick={resumeStudy} disabled={!canResume}
             className="min-h-28 w-full rounded-3xl bg-white px-8 py-6 text-3xl font-bold text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-30">
             {resuming ? "자세 보정 중" : "학습 재개"}
           </button>
