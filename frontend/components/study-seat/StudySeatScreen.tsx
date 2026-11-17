@@ -15,6 +15,7 @@ interface Props {
   session: {
     studyState: StudyState; studySeconds: number; counting: boolean;
     canResume: boolean; resuming: boolean; status: string;
+    recalibrating: boolean; manualPause: boolean; slumped: boolean; canRecalibrate: boolean;
     lastDetection: DetectionType | "both" | null;
   };
   connected: boolean;
@@ -31,6 +32,8 @@ interface Props {
   onResultRetry: () => void;
   onStart: () => void;
   onResume: () => void;
+  onPause: () => void;
+  onRecalibrate: () => void;
   onFinish: () => void;
   onReset: () => void;
   onCancel: () => void;
@@ -45,12 +48,16 @@ function formatTime(seconds: number) {
 
 export function StudySeatScreen(props: Props) {
   const { session, connected, currentTime, light, controlError, calibrationError } = props;
-  const { studyState, studySeconds, counting, canResume, resuming, status, lastDetection } = session;
+  const {
+    studyState, studySeconds, counting, canResume, resuming, status, lastDetection,
+    recalibrating, manualPause, slumped, canRecalibrate,
+  } = session;
   const [showDeveloper, setShowDeveloper] = useState(false);
   const [developerMode, setDeveloperMode] = useState(false);
   const paused = studyState === "paused" || resuming;
   const calibrating = studyState === "calibrating" && !resuming;
   const title = studyState === "idle" ? "스마트 좌석"
+    : recalibrating ? "자세 재보정"
     : paused ? "학습 일시정지" : calibrating ? "자세 확인"
     : studyState === "finished" ? "오늘의 학습 기록" : "학습 중";
 
@@ -86,7 +93,7 @@ export function StudySeatScreen(props: Props) {
           {(calibrating || paused) && (
             <section className={styles.intermission} aria-labelledby="session-title">
               <div className={styles.stateIcon}>{calibrating || resuming ? <ScanFace size={50} aria-hidden="true" /> : <Pause size={46} aria-hidden="true" />}</div>
-              <h1 id="session-title">{calibrating || resuming ? "편안한 자세를 잡아주세요" : "학습이 일시정지됐어요"}</h1>
+              <h1 id="session-title">{calibrating || resuming ? "편안한 자세를 잡아주세요" : manualPause ? "학습을 잠시 멈췄어요" : "학습이 일시정지됐어요"}</h1>
               <p className={styles.description}>{!connected ? "시스템 연결을 기다리고 있어요." : calibrating || resuming ? "정면의 카메라를 바라봐 주세요." : canResume ? "준비되면 학습을 이어가세요." : "자리에 앉아 카메라를 바라봐 주세요."}</p>
               {paused && !resuming && <p className={styles.pausedTime} aria-label={`기록된 학습 시간 ${formatTime(studySeconds)}`}>{formatTime(studySeconds)}</p>}
               <p className={styles.srOnly} role="status">{status}</p>
@@ -109,8 +116,17 @@ export function StudySeatScreen(props: Props) {
                 <p className={counting ? styles.srOnly : styles.sessionStatus} role="status">{status}</p>
                 <div className={styles.feedbackArea} aria-live="polite">
                   {lastDetection && <p className={styles.feedback}>{lastDetection === "both" ? "자세와 졸음이 감지됐어요. 잠시 자세를 바로잡아 주세요."
-                    : lastDetection === "posture" ? "자세가 흐트러졌어요. 편안하게 등을 펴주세요." : "졸음이 감지됐어요. 잠시 눈을 쉬어주세요."}</p>}
+                    : lastDetection === "posture" ? (slumped ? "얼굴이 보이지 않아요. 고개를 들고 자세를 바로 해 주세요." : "자세가 흐트러졌어요. 편안하게 등을 펴주세요.") : "졸음이 감지됐어요. 잠시 눈을 쉬어주세요."}</p>}
                   {controlError && <p className={styles.error} role="alert">{controlError}</p>}
+                </div>
+                <div className={styles.inlineActions}>
+                  <button className={styles.secondaryButton} onClick={props.onPause}>
+                    <Pause size={22} aria-hidden="true" />일시정지
+                  </button>
+                  <button className={styles.secondaryButton} onClick={props.onRecalibrate} disabled={!canRecalibrate}
+                    title={canRecalibrate ? "지금 자세를 새 기준으로 잡아요" : "카메라에 얼굴이 보일 때 사용할 수 있어요"}>
+                    <ScanFace size={22} aria-hidden="true" />자세 재보정
+                  </button>
                 </div>
               </div>
               <LightControls {...light} />

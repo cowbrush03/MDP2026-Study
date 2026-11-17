@@ -31,6 +31,13 @@ export interface VisionMessage {
 
 // Vision의 기본 전송 주기는 1초. 중계가 멈추면 마지막 값으로 계속 시간을 늘리지 않는다.
 export const TELEMETRY_TIMEOUT_MS = 3000;
+// 초음파 거리 센서 (pi/slot_map.py sensor_01). 얼굴이 안 보여도 이 거리 이하면 자리에 있다고 본다.
+export const DISTANCE_SLOT = "sensor_01";
+export const NEAR_DISTANCE_CM = 100;
+// Pi는 0.5초마다 보고한다. 끊긴 센서의 마지막 값으로 착석을 판단하지 않는다.
+export const DISTANCE_TIMEOUT_MS = 3000;
+// 고개를 잠깐 돌린 것과 구분하려고 얼굴이 이 시간 이상 안 보일 때만 자세 경고를 띄운다.
+export const FACE_LOST_WARNING_MS = 1500;
 
 export function parseSeatTelemetry(event: VisionMessage, receivedAt: string): SeatTelemetry | null {
   const extra = event.extra;
@@ -68,18 +75,41 @@ export class StudySeatSession {
   private manual = new Set<DetectionType>();
   private manualUntil = 0;
   private calibrationId: string | null = null;
+  private manualPause = false;
+  private recalibrating = false;
+  private distanceCm: number | null = null;
+  private distanceAt = -Infinity;
+  private faceMissingSince: number | null = null;
 
   private fresh(now: number) {
     return this.connected && this.telemetry !== null && now - this.seenAt < TELEMETRY_TIMEOUT_MS;
   }
 
+  private near(now: number) {
+    return this.distanceCm !== null && this.distanceCm > 0 && this.distanceCm <= NEAR_DISTANCE_CM
+      && now - this.distanceAt < DISTANCE_TIMEOUT_MS;
+  }
+
+  /** 카메라에 얼굴은 안 보이지만 초음파 센서로는 가까이 앉아 있는 상태 (엎드림·고개 숙임). */
+  private slumped(now: number) {
+    return this.phase === "studying" && this.telemetry !== null && !this.telemetry.faceVisible
+      && this.faceMissingSince !== null && now - this.faceMissingSince >= FACE_LOST_WARNING_MS
+      && this.near(now);
+  }
+
+  /** 비전이 자리 비움으로 판단해도 얼굴만 사라지고 거리가 가까우면 착석으로 본다. */
+  private present(now: number) {
+    const telemetry = this.telemetry;
+    return Boolean(telemetry && (telemetry.occupied || (!telemetry.faceVisible && this.near(now))));
+  }
+
   tick(now: number) {
-    if (this.phase === "studying" && this.connected && this.telemetry?.occupied) {
+    if (this.phase === "studying" && this.connected && this.present(now)) {
       const until = Math.min(now, this.seenAt + TELEMETRY_TIMEOUT_MS);
       this.elapsedMs += Math.max(0, until - this.advancedAt);
     }
     this.advancedAt = now;
-    if (this.phase === "studying" && !this.fresh(now)) this.pause();
+    if (this.phase === "studying" && (!this.fresh(now) || !this.present(now))) this.pause();
     if (!this.fresh(now)) this.active = { posture: false, drowsiness: false };
     return this.snapshot(now);
   }
@@ -96,9 +126,21 @@ export class StudySeatSession {
 
   private pause() {
     this.phase = "paused";
+    this.manualPause = false;
+    this.recalibrating = false;
     this.active = { posture: false, drowsiness: false };
     this.manual.clear();
     this.manualUntil = 0;
+  }
+
+  /** 사용자가 버튼으로 일시정지한다. 재개할 때는 자세를 다시 보정한다. */
+  pauseManually(now: number) {
+    this.tick(now);
+    if (this.phase === "studying" || (this.phase === "calibrating" && this.startTime !== null)) {
+      this.pause();
+      this.manualPause = true;
+    }
+    return this.snapshot(now);
   }
 
   resume(now: number, requestId: string | null = null) {
@@ -107,6 +149,24 @@ export class StudySeatSession {
         && this.telemetry?.occupied && this.telemetry.faceVisible) {
       this.phase = "calibrating";
       this.calibrationId = requestId;
+      this.manualPause = false;
+      this.recalibrating = false;
+      this.advancedAt = now;
+    }
+    return this.snapshot(now);
+  }
+
+  /** 학습 중 기준 자세를 다시 잡는다. 보정이 끝나면 학습 시간이 이어서 기록된다. */
+  recalibrate(now: number, requestId: string | null = null) {
+    this.tick(now);
+    if (this.phase === "studying" && this.fresh(now)
+        && this.telemetry?.occupied && this.telemetry.faceVisible) {
+      this.phase = "calibrating";
+      this.calibrationId = requestId;
+      this.recalibrating = true;
+      this.active = { posture: false, drowsiness: false };
+      this.manual.clear();
+      this.manualUntil = 0;
       this.advancedAt = now;
     }
     return this.snapshot(now);
@@ -122,6 +182,9 @@ export class StudySeatSession {
     this.active = { posture: false, drowsiness: false };
     this.manual.clear();
     this.manualUntil = 0;
+    this.manualPause = false;
+    this.recalibrating = false;
+    this.faceMissingSince = null;
     this.advancedAt = now;
     return this.snapshot(now);
   }
@@ -145,21 +208,43 @@ export class StudySeatSession {
     this.tick(now);
     this.telemetry = telemetry;
     this.seenAt = now;
-    if (this.phase === "studying" && !telemetry.occupied) this.pause();
+    this.faceMissingSince = telemetry.faceVisible ? null : this.faceMissingSince ?? now;
+    if (this.phase === "studying" && !this.present(now)) this.pause();
     if (this.phase === "calibrating" && telemetry.occupied && telemetry.faceVisible
         && telemetry.calibrated && telemetry.calibrationId === this.calibrationId) {
       this.phase = "studying";
       this.startTime ??= receivedAt;
+      this.recalibrating = false;
     }
+    return this.evaluate(now, telemetry.time);
+  }
+
+  /** 초음파 거리(cm) 보고. 얼굴이 사라진 뒤 가까이 있으면 자세 경고를 낸다. */
+  receiveDistance(cm: number | null, now: number, receivedAt: string): FeedbackTarget[] {
+    if (!this.connected || cm === null || !Number.isFinite(cm)) return [];
+    this.distanceCm = cm;
+    this.distanceAt = now;
+    this.tick(now);
+    if (!this.fresh(now)) return [];
+    return this.evaluate(now, receivedAt);
+  }
+
+  private evaluate(now: number, time: string): FeedbackTarget[] {
+    const telemetry = this.telemetry;
+    if (!telemetry) return [];
+    const studying = this.phase === "studying";
+    const visible = studying && telemetry.occupied && telemetry.faceVisible;
+    const warnings = {
+      posture: (visible && telemetry.posture) || this.slumped(now),
+      drowsiness: visible && telemetry.drowsiness,
+    };
     const targets = new Set<FeedbackTarget>();
     for (const type of ["posture", "drowsiness"] as const) {
-      const warning = this.phase === "studying" && telemetry.occupied
-        && telemetry.faceVisible && telemetry[type];
-      if (warning && !this.active[type]) {
-        this.logs = [...this.logs, { type, time: telemetry.time }];
+      if (warnings[type] && !this.active[type]) {
+        this.logs = [...this.logs, { type, time }];
         targets.add(type === "posture" ? "BACKREST" : "SEAT_CUSHION");
       }
-      this.active[type] = warning;
+      this.active[type] = warnings[type];
     }
     return [...targets];
   }
@@ -175,7 +260,8 @@ export class StudySeatSession {
 
   snapshot(now: number) {
     const fresh = this.fresh(now);
-    const counting = this.phase === "studying" && fresh && Boolean(this.telemetry?.occupied);
+    const counting = this.phase === "studying" && fresh && this.present(now);
+    const slumped = fresh && this.slumped(now);
     const canResume = this.phase === "paused" && fresh
       && Boolean(this.telemetry?.occupied && this.telemetry.faceVisible);
     const posture = (fresh && this.active.posture) || (now < this.manualUntil && this.manual.has("posture"));
@@ -184,16 +270,24 @@ export class StudySeatSession {
       : posture ? "posture" : drowsiness ? "drowsiness" : null;
     const status = !this.connected ? "백엔드 연결 대기 · 시간 일시정지"
       : !fresh ? "카메라 감지 대기 · 시간 일시정지"
-      : !this.telemetry?.occupied ? "자리 비움 · 시간 일시정지"
+      : this.phase === "paused" && this.manualPause ? (canResume ? "일시정지 중 · 학습 재개 버튼을 눌러 주세요"
+        : "일시정지 중 · 자리에 앉아 카메라를 바라봐 주세요")
+      : !this.present(now) ? "자리 비움 · 시간 일시정지"
       : this.phase === "paused" ? (canResume ? "얼굴 확인됨 · 학습 재개 버튼을 눌러 주세요"
         : "얼굴 확인 대기 · 시간 일시정지")
       : this.phase === "calibrating" ? "정면을 바라보고 자세 보정이 끝날 때까지 기다려 주세요"
+      : slumped ? "얼굴이 보이지 않아요 · 자세를 바로 해 주세요"
       : "착석 감지 · 학습 시간 기록 중";
     return {
       studyState: this.phase, studySeconds: Math.floor(this.elapsedMs / 1000),
       startTime: this.startTime, endTime: this.endTime, detectionLogs: this.logs,
       lastDetection, counting, canResume, status,
       resuming: this.phase === "calibrating" && this.startTime !== null,
+      recalibrating: this.phase === "calibrating" && this.recalibrating,
+      manualPause: this.phase === "paused" && this.manualPause,
+      slumped,
+      canRecalibrate: this.phase === "studying" && fresh
+        && Boolean(this.telemetry?.occupied && this.telemetry.faceVisible),
     };
   }
 }

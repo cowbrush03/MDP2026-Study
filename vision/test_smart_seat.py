@@ -120,6 +120,27 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertGreater(relaxed["forward"], normal["forward"])
         self.assertGreater(relaxed["hold"], normal["hold"])
 
+    def test_relaxed_profile_allows_deeper_head_drop(self) -> None:
+        p = SENSITIVITY_PROFILES["relaxed"]
+        tracker = SeatStateTracker(
+            ear_threshold=p["ear"], drowsy_seconds=p["drowsy"],
+            posture_drop_ratio=p["drop"], severe_drop_ratio=p["severe_drop"],
+            forward_scale_ratio=p["forward"], lateral_shift_ratio=p["lateral"],
+            head_tilt_degrees=p["tilt"], posture_hold_seconds=p["hold"],
+            calibration_seconds=0.0, measurement_alpha=1.0)
+        tracker.update(now=0.0, **self.normal)
+        # 얼굴 높이의 35%만큼 내려간 고개 숙임은 허용한다 (이전 relaxed 기준 0.32에서는 경고).
+        dropped = {**self.normal, "nose_y": 0.40 + 0.30 * 0.35}
+        tracker.update(now=1.0, **dropped)
+        self.assertEqual("GOOD", tracker.update(now=4.0, **dropped).posture_status)
+        # 훨씬 깊게 엎드리면 유지 시간이 지난 뒤 경고한다.
+        slumped = {**self.normal, "nose_y": 0.40 + 0.30 * 0.45}
+        tracker.update(now=5.0, **slumped)
+        self.assertEqual("GOOD", tracker.update(now=6.5, **slumped).posture_status)
+        state = tracker.update(now=7.1, **slumped)
+        self.assertEqual("TURTLE_NECK", state.posture_status)
+        self.assertIn("HEAD_DROPPED", state.posture_reasons)
+
     def test_initial_calibration_averages_frames_before_judging(self) -> None:
         tracker = SeatStateTracker(calibration_seconds=1.0, measurement_alpha=1.0)
         first = tracker.update(now=0.0, **self.normal)

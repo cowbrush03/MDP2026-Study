@@ -95,6 +95,8 @@
 .inlineActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 24px; }
 .secondaryButton { min-height: 64px; padding: 16px 28px; border-radius: 16px; font-size: 21px; color: #c5cdd4; border: 1px solid #ffffff24; background: #ffffff05; }
 .secondaryButton:hover:not(:disabled) { background: #ffffff10; }
+.inlineActions .secondaryButton { display: inline-flex; align-items: center; gap: 10px; }
+.timerArea .inlineActions { margin-top: 12px; }
 .textButton { min-height: 64px; padding: 16px 24px; font-size: 21px; color: var(--muted); border-radius: 16px; }
 .textButton:hover { color: var(--ink); background: #ffffff06; }
 .results { width: 100%; display: grid; grid-template-columns: 1.3fr 1fr; gap: 80px; align-items: center; padding: 40px 40px; }

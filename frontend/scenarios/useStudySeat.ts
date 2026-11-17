@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ScenarioApi } from "../lib/scenario";
 import { apiFetch } from "../lib/api";
-import { StudySeatSession } from "./studySeatEngine";
+import { DISTANCE_SLOT, StudySeatSession } from "./studySeatEngine";
 import type { DetectionType, FeedbackTarget } from "./studySeatEngine";
 
 export function useStudySeat(
-  onVision: ScenarioApi["onVision"], connected: boolean,
+  onVision: ScenarioApi["onVision"], onSensor: ScenarioApi["onSensor"], connected: boolean,
   feedback: (targets: FeedbackTarget[]) => void,
 ) {
   const session = useRef(new StudySeatSession());
@@ -43,6 +43,13 @@ export function useStudySeat(
     if (targets.length) feedback(targets);
   }), [onVision, feedback]);
 
+  useEffect(() => onSensor(DISTANCE_SLOT, (event) => {
+    const now = performance.now();
+    const targets = session.current.receiveDistance(event.number, now, new Date().toISOString());
+    setState(session.current.snapshot(now));
+    if (targets.length) feedback(targets);
+  }), [onSensor, feedback]);
+
   useEffect(() => {
     const timer = window.setInterval(() => setState(session.current.tick(performance.now())), 200);
     return () => window.clearInterval(timer);
@@ -58,6 +65,22 @@ export function useStudySeat(
     if (!session.current.snapshot(performance.now()).canResume) return false;
     const id = newRequestId();
     const next = session.current.resume(performance.now(), id);
+    setState(next);
+    if (next.studyState === "calibrating") {
+      requestId.current = id;
+      void requestCalibration(id);
+    }
+    return next.studyState === "calibrating";
+  }, [requestCalibration]);
+  const pause = useCallback(() => {
+    requestId.current = null;
+    setCalibrationError(null);
+    setState(session.current.pauseManually(performance.now()));
+  }, []);
+  const recalibrate = useCallback(() => {
+    if (!session.current.snapshot(performance.now()).canRecalibrate) return false;
+    const id = newRequestId();
+    const next = session.current.recalibrate(performance.now(), id);
     setState(next);
     if (next.studyState === "calibrating") {
       requestId.current = id;
@@ -81,5 +104,7 @@ export function useStudySeat(
     if (targets.length) feedback(targets);
   }, [feedback]);
 
-  return { ...state, calibrationError, retryCalibration, start, resume, finish, reset, inject };
+  return {
+    ...state, calibrationError, retryCalibration, start, pause, resume, recalibrate, finish, reset, inject,
+  };
 }

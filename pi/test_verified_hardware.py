@@ -52,14 +52,15 @@ class VerifiedHardwareTests(unittest.TestCase):
             self.assertEqual(driver.device.value, 0)
 
     def test_motor_pwm_matches_weak_and_full_power_tests(self):
-        for slot_id, pin in (("actuator_02", 18), ("actuator_03", 17)):
+        # 방석 모터는 졸음 깨우기용이라 기본 세기를 등받이보다 높게 둔다.
+        for slot_id, pin, default in (("actuator_02", 18, 0.4), ("actuator_03", 17, 0.85)):
             with self.subTest(slot_id=slot_id):
                 device = MagicMock()
                 with patch("drivers.pwm_out.make_device", return_value=(device, False)) as make:
                     driver = create_driver(slot_id, SLOTS[slot_id])
                 make.assert_called_once_with("PWMOutputDevice", pin, frequency=1000, initial_value=0)
                 driver.apply("on")
-                self.assertEqual(device.value, 0.4)
+                self.assertEqual(device.value, default)
                 driver.apply("on", {"duty": 100})
                 self.assertEqual(device.value, 1)
                 driver.apply("off")
