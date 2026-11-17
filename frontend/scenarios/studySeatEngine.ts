@@ -56,8 +56,9 @@ export function parseSeatTelemetry(event: VisionMessage, receivedAt: string): Se
       : extra.posture_status === "GOOD" && !reasons.includes("CALIBRATING"),
     posture: extra.posture_status === "TURTLE_NECK",
     drowsiness: extra.drowsiness_detected,
-    time: event.created_at && Number.isFinite(Date.parse(event.created_at))
-      ? new Date(event.created_at).toISOString() : receivedAt,
+    // 시작·종료 시각과 같은 시계(이 화면)를 써야 QR 저장 시 '시작과 종료 사이' 검사를 통과한다.
+    // 백엔드 created_at은 다른 컴퓨터의 시계일 수 있어 기록 시각으로 쓰지 않는다.
+    time: receivedAt,
   };
 }
 

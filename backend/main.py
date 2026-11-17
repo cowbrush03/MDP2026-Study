@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import sys
 
 # ==============================================================================
@@ -14,7 +15,7 @@ if PARENT_DIR not in sys.path:
     sys.path.insert(0, PARENT_DIR)
 
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pymysql
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -51,6 +52,21 @@ def get_allowed_origins() -> List[str]:
     """.env의 CORS_ALLOW_ORIGINS를 파싱해 허용 출처 목록을 반환합니다."""
     raw = os.getenv("CORS_ALLOW_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+def get_allowed_origin_regex() -> Optional[str]:
+    """CORS_ALLOW_ORIGIN_REGEX가 있으면 출처 전체와 일치하는지 정규식으로도 허용합니다.
+
+    공유기가 다시 연결될 때마다 서버 IP가 바뀌는 시연 환경에서 사설 대역을 한 번에 허용할 때 씁니다.
+    """
+    pattern = os.getenv("CORS_ALLOW_ORIGIN_REGEX", "").strip()
+    if not pattern:
+        return None
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise RuntimeError(f"CORS_ALLOW_ORIGIN_REGEX가 올바른 정규식이 아닙니다: {exc}") from exc
+    return pattern
 
 
 @asynccontextmanager
@@ -99,6 +115,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_origins(),
+    allow_origin_regex=get_allowed_origin_regex(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

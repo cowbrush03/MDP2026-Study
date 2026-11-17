@@ -108,6 +108,8 @@ class Detector(FrameDetector):
                 min_face_detection_confidence=0.5,
                 min_face_presence_confidence=0.5,
                 min_tracking_confidence=0.5,
+                # 눈을 감은 것과 아래를 보는 것을 구분하려고 시선(eyeLookDown) 점수를 함께 받는다.
+                output_face_blendshapes=True,
             )
             self._face_landmarker = vision.FaceLandmarker.create_from_options(options)
             self._mp = mp
@@ -144,7 +146,12 @@ class Detector(FrameDetector):
         face_height: Optional[float] = None
         face_width: Optional[float] = None
         roll_degrees: Optional[float] = None
+        gaze_down: Optional[float] = None
         self._last_face_points = []
+        if face is not None and result.face_blendshapes:
+            scores = {c.category_name: float(c.score) for c in result.face_blendshapes[0]}
+            looks = [scores[name] for name in ("eyeLookDownLeft", "eyeLookDownRight") if name in scores]
+            gaze_down = sum(looks) / len(looks) if looks else None
         if face is not None:
             landmarks = face
             ear = (
@@ -176,6 +183,7 @@ class Detector(FrameDetector):
             face_height=face_height,
             face_width=face_width,
             roll_degrees=roll_degrees,
+            gaze_down=gaze_down,
         )
         self._last_state = state
 
@@ -199,6 +207,9 @@ class Detector(FrameDetector):
         }
         if ear is not None:
             extra["ear"] = round(ear, 3)
+        if gaze_down is not None:
+            extra["gaze_down"] = round(gaze_down, 2)
+        extra["looking_down"] = self._tracker.looking_down
         if state.nose_y is not None:
             extra["nose_y"] = round(state.nose_y, 4)
         if state.baseline_y is not None:
@@ -273,7 +284,8 @@ class Detector(FrameDetector):
             drowsy_color = (0, 170, 255)
         elif occupied:
             drowsy_status = "AWAKE"
-            drowsy_detail = f"EAR {extra.get('ear', '-')}"
+            drowsy_detail = f"EAR {extra.get('ear', '-')}" + (
+                " (looking down)" if extra.get("looking_down") else "")
             drowsy_color = (0, 190, 0)
 
         landmark_color = (0, 0, 255) if drowsy or posture == "TURTLE_NECK" else (0, 200, 0)

@@ -225,6 +225,19 @@ test("거리 센서 값이 끊기면 가까웠던 마지막 값으로 착석을 
   assert.equal(state.snapshot(3600).studyState, "paused");
 });
 
+test("백엔드 시계가 어긋나도 감지 시각은 화면 시계 기준으로 시작과 종료 사이에 있다", () => {
+  const state = session();
+  const screen = (seconds: number) => new Date(Date.parse(at) + seconds * 1000).toISOString();
+  const serverAhead = (extra: Record<string, unknown> = {}) =>
+    ({ ...telemetry(extra), created_at: screen(600) });
+  state.receive(serverAhead(), 0, screen(0));
+  state.receive(serverAhead({ posture_status: "TURTLE_NECK" }), 1000, screen(1));
+  const done = state.finish(2000, screen(2));
+  assert.equal(done.detectionLogs.length, 1);
+  const time = Date.parse(done.detectionLogs[0].time);
+  assert.ok(Date.parse(done.startTime!) <= time && time <= Date.parse(done.endTime!));
+});
+
 test("세션 재시작 시 로그·순공 시간·경고를 초기화한다", () => {
   const state = session();
   state.receive(telemetry(), 0, at);
