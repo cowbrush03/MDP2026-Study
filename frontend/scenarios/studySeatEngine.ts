@@ -2,6 +2,16 @@
 export type StudyState = "idle" | "calibrating" | "studying" | "paused" | "finished";
 export type DetectionType = "posture" | "drowsiness";
 export type FeedbackTarget = "BACKREST" | "SEAT_CUSHION";
+// Pi slot_map.py와 같은 배치: 등받이 GPIO 18, 방석 GPIO 17 (BCM).
+export const FEEDBACK_SLOTS: Record<FeedbackTarget, string> = {
+  BACKREST: "actuator_02",
+  SEAT_CUSHION: "actuator_03",
+};
+
+export function feedbackSlots(targets: FeedbackTarget[]): string[] {
+  return [...new Set(targets.map((target) => FEEDBACK_SLOTS[target]))];
+}
+
 export interface DetectionLog { type: DetectionType; time: string }
 export interface SeatTelemetry {
   occupied: boolean;

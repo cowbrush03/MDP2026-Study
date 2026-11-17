@@ -24,7 +24,11 @@ interface Props {
   calibrationError: string | null;
   postureCount: number;
   drowsinessCount: number;
-  qrUrl: string;
+  qrUrl: string | null;
+  resultSaving: boolean;
+  resultError: string | null;
+  resultExpiresAt: string | null;
+  onResultRetry: () => void;
   onStart: () => void;
   onResume: () => void;
   onFinish: () => void;
@@ -126,9 +130,17 @@ export function StudySeatScreen(props: Props) {
                 </div>
               </div>
               <div className={styles.qrArea}>
-                <div className={styles.qrCode}><Image src={props.qrUrl} alt="학습 결과 QR 코드" width={320} height={320} unoptimized /></div>
+                <div className={styles.qrCode}>
+                  {props.qrUrl ? <Image src={props.qrUrl} alt="학습 결과 QR 코드" width={320} height={320} unoptimized />
+                    : <p role="status">{props.resultSaving ? "학습 기록을 저장하고 있어요…" : "QR 코드를 준비하지 못했어요."}</p>}
+                </div>
                 <h2>나의 학습 기록 가져가기</h2>
-                <p>휴대폰으로 QR 코드를 스캔해 주세요.</p>
+                <p>스캔하면 결과를 확인하고, 앱에서 내 계정에 저장할 수 있어요.</p>
+                {props.resultExpiresAt && <p>조회 가능: {new Date(props.resultExpiresAt).toLocaleString("ko-KR")}</p>}
+                {props.resultError && <>
+                  <p className={styles.error} role="alert">{props.resultError}</p>
+                  <button className={styles.textButton} onClick={props.onResultRetry} disabled={props.resultSaving}>저장 다시 시도</button>
+                </>}
               </div>
             </section>
           )}

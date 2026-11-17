@@ -8,7 +8,9 @@ import { LatestCommandQueue } from "../lib/latestCommandQueue";
 import { SeatLightMemory } from "../scenarios/seatLightMemory";
 
 import { useStudySeat } from "../scenarios/useStudySeat";
+import { useStudyResult } from "../scenarios/useStudyResult";
 import type { FeedbackTarget } from "../scenarios/studySeatEngine";
+import { FEEDBACK_SLOTS, feedbackSlots } from "../scenarios/studySeatEngine";
 
 const formatClock = (date: Date) => {
   return date.toLocaleTimeString("ko-KR", {
@@ -47,9 +49,7 @@ export default function Page() {
   }, [setActuator]);
 
   const feedback = useCallback((targets: FeedbackTarget[]) => {
-    if (targets.length) {
-      // 현재 실기기는 모터 한 개: 자세·졸음을 같은 모터로 한 번만 전달한다.
-      const slot = "actuator_02";
+    for (const slot of feedbackSlots(targets)) {
       // duration(ms)는 백엔드가 처리하므로 화면을 닫아도 진동이 종료된다.
       void setActuator(slot, "on", { duty: 40, duration: 1200 })
         .then((ok) => { if (!ok) setControlError("진동 장치 제어에 실패했습니다. 연결과 슬롯 설정을 확인하세요."); })
@@ -63,7 +63,7 @@ export default function Page() {
   }), [onSlotChange]);
 
   const {
-    studyState, studySeconds, startTime, endTime, detectionLogs, lastDetection,
+    studyState, studySeconds, detectionLogs, lastDetection,
     counting, canResume, resuming, calibrationError, retryCalibration,
     status, start, resume, finish, reset, inject,
   } = useStudySeat(onVision, connected, feedback);
@@ -84,14 +84,17 @@ export default function Page() {
   };
 
   const stopVibration = () => {
-    for (const slot of ["actuator_02"]) {
+    for (const slot of Object.values(FEEDBACK_SLOTS)) {
       void setActuator(slot, "off")
         .then((ok) => { if (!ok) setControlError("진동 종료 요청에 실패했습니다."); })
         .catch(() => setControlError("진동 장치와 통신할 수 없습니다."));
     }
   };
 
+  const result = useStudyResult();
+
   const startStudy = () => {
+    result.clear();
     pausedLight.current.clear();
     setControlError(null);
     start();
@@ -101,7 +104,17 @@ export default function Page() {
 
   const finishStudy = () => {
     pausedLight.current.clear();
-    finish();
+    const snapshot = finish();
+    const end = snapshot.endTime!;
+    const start = snapshot.startTime || end;
+    result.save({
+      type: "smart_seat_study_result", version: 1,
+      study_date: new Date(start).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }),
+      start_time: start, end_time: end, total_study_seconds: snapshot.studySeconds,
+      posture_warning_count: snapshot.detectionLogs.filter((log) => log.type === "posture").length,
+      drowsiness_count: snapshot.detectionLogs.filter((log) => log.type === "drowsiness").length,
+      detection_logs: snapshot.detectionLogs,
+    });
     setLedOn(false);
     controlLed(false);
     stopVibration();
@@ -148,41 +161,13 @@ export default function Page() {
         "drowsiness"
     ).length;
 
-  // QR 코드 자체에 학습 결과 JSON 전체를 넣는다.
-  // study_date는 실제 학습 시작 시점의 날짜다.
-  const qrPayload = {
-    type: "smart_seat_study_result",
-    version: 1,
-
-    study_date: startTime
-      ? new Date(startTime).toLocaleDateString("sv-SE")
-      : null,
-
-    start_time: startTime,
-    end_time: endTime,
-    total_study_seconds: studySeconds,
-    drowsiness_count: drowsinessCount,
-    posture_warning_count: postureCount,
-
-    detection_logs: detectionLogs.map((item) => ({
-      time: item.time,
-      type: item.type,
-    })),
-  };
-
-  const qrData = encodeURIComponent(
-    JSON.stringify(qrPayload)
-  );
-
-  const qrUrl =
-    `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${qrData}`;
-
   return <StudySeatScreen
     session={{ studyState, studySeconds, counting, canResume, resuming, status, lastDetection }}
     connected={connected} currentTime={currentTime}
     light={{ on: ledOn, brightness, toggle: toggleLed, change: changeBrightness }}
     controlError={controlError} calibrationError={calibrationError}
-    postureCount={postureCount} drowsinessCount={drowsinessCount} qrUrl={qrUrl}
+    postureCount={postureCount} drowsinessCount={drowsinessCount} qrUrl={result.qrUrl}
+    resultSaving={result.saving} resultError={result.error} resultExpiresAt={result.expiresAt} onResultRetry={result.retry}
     onStart={startStudy} onResume={resumeStudy} onFinish={finishStudy} onRetry={retryCalibration}
     onTest={inject}
     onCancel={() => {
@@ -192,6 +177,7 @@ export default function Page() {
       stopVibration();
     }}
     onReset={() => {
+      result.clear();
       reset();
       setLedOn(true);
       setControlError(null);

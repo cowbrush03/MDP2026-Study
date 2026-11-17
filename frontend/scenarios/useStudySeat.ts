@@ -69,7 +69,9 @@ export function useStudySeat(
     if (requestId.current) void requestCalibration(requestId.current);
   }, [requestCalibration]);
   const finish = useCallback(() => {
-    setState(session.current.finish(performance.now(), new Date().toISOString()));
+    const result = session.current.finish(performance.now(), new Date().toISOString());
+    setState(result);
+    return result;
   }, []);
   const reset = useCallback(() => setState(session.current.reset(performance.now())), []);
   const inject = useCallback((types: DetectionType[]) => {

@@ -109,6 +109,7 @@
 .qrArea { text-align: center; }
 .qrCode { max-width: 100%; padding: 24px; display: inline-block; background: white; border-radius: 28px; }
 .qrCode img { display: block; width: min(320px, 100%); height: auto; }
+.qrCode > p { display: grid; place-items: center; width: min(320px, 70vw); min-height: 260px; margin: 0; color: #334155; font-size: 20px; }
 .qrArea h2 { font-size: 26px; margin-top: 26px; font-weight: 600; }
 .qrArea p { color: var(--muted); margin-top: 10px; font-size: 20px; }
 .modalBackdrop { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: center; padding: 24px; background: #000b; backdrop-filter: blur(12px); }
