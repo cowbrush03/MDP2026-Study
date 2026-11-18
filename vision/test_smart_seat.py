@@ -219,5 +219,25 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertEqual("GOOD", ready.posture_status)
 
 
+class TelemetryContractTests(unittest.TestCase):
+    def test_extra_fits_backend_key_limit(self) -> None:
+        try:
+            import numpy as np
+            from detectors.study_seats import Detector
+            detector = Detector()
+        except Exception as exc:  # mediapipe·모델이 없는 환경
+            self.skipTest(f"Detector unavailable: {exc}")
+        if not detector.available:
+            self.skipTest(detector.unavailable_reason)
+        try:
+            extra = detector.detect(np.zeros((480, 640, 3), np.uint8), {})[0].extra
+        finally:
+            detector.close()
+        # main.py가 calibration_id, calibration_ready, study_time_seconds를 더 붙인다.
+        # backend/schemas/vision.py MAX_EXTRA_KEYS = 20
+        self.assertLessEqual(len(extra) + 3, 20)
+        self.assertIn("metrics", extra)
+
+
 if __name__ == "__main__":
     unittest.main()
