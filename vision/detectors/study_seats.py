@@ -21,6 +21,11 @@ RIGHT_EYE = (362, 385, 387, 263, 373, 380)
 NOSE_TIP, FACE_TOP, FACE_BOTTOM = 1, 10, 152
 FACE_LEFT, FACE_RIGHT = 234, 454
 LEFT_EYE_CENTER, RIGHT_EYE_CENTER = 33, 263
+# 화면 오버레이 배치 (480px 높이 기준, 화면 크기에 비례해 확대). 얼굴이 주로 위쪽에 있어
+# 상태 패널은 아래쪽 하단 안내줄(FOOTER) 바로 위에 둔다.
+OVERLAY_BASE_HEIGHT = 480
+FOOTER_HEIGHT = 30
+PANEL_HEIGHT = 78
 
 SENSITIVITY_PROFILES = {
     # 기본값. 책을 보며 고개를 숙이는 동작이 잦아서 아래로 내려가는 기준을 특히 넉넉하게 둔다.
@@ -177,8 +182,9 @@ class Detector(FrameDetector):
             indexes = set(LEFT_EYE + RIGHT_EYE + (
                 NOSE_TIP, FACE_TOP, FACE_BOTTOM, FACE_LEFT, FACE_RIGHT,
             ))
+            # 화면 표시 크기가 감지 프레임과 달라도 맞도록 0~1 좌표로 저장한다.
             self._last_face_points = [
-                (int(landmarks[i].x * width), int(landmarks[i].y * height)) for i in indexes
+                (float(landmarks[i].x), float(landmarks[i].y)) for i in indexes
             ]
 
         state = self._tracker.update(
@@ -303,36 +309,45 @@ class Detector(FrameDetector):
                              + (" DOWN" if extra.get("looking_down") else ""))
             drowsy_color = (0, 190, 0)
 
+        frame_height, frame_width = frame_bgr.shape[:2]
+        unit = frame_height / OVERLAY_BASE_HEIGHT
         landmark_color = (0, 0, 255) if drowsy or posture == "TURTLE_NECK" else (0, 200, 0)
-        for point in self._last_face_points:
-            cv2.circle(frame_bgr, point, 2, landmark_color, -1)
+        for x, y in self._last_face_points:
+            cv2.circle(frame_bgr, (int(x * frame_width), int(y * frame_height)),
+                       max(2, round(2 * unit)), landmark_color, -1)
 
-        margin, gap, top, panel_height = 12, 10, 12, 106
-        panel_width = max(140, (frame_bgr.shape[1] - margin * 2 - gap) // 2)
-        self._draw_status_panel(frame_bgr, (margin, top), panel_width, panel_height,
+        margin, gap = round(10 * unit), round(10 * unit)
+        panel_height = round(PANEL_HEIGHT * unit)
+        top = frame_height - round(FOOTER_HEIGHT * unit) - margin - panel_height
+        panel_width = max(140, (frame_width - margin * 2 - gap) // 2)
+        self._draw_status_panel(frame_bgr, (margin, top), panel_width, panel_height, unit,
                                 "POSTURE", posture_status, posture_detail, posture_color)
         self._draw_status_panel(frame_bgr, (margin + panel_width + gap, top),
-                                panel_width, panel_height, "DROWSINESS",
+                                panel_width, panel_height, unit, "DROWSINESS",
                                 drowsy_status, drowsy_detail, drowsy_color)
 
     @staticmethod
     def _draw_status_panel(frame_bgr, origin: Tuple[int, int], width: int, height: int,
-                           title: str, status: str, detail: str,
+                           unit: float, title: str, status: str, detail: str,
                            color: Tuple[int, int, int]) -> None:
         import cv2
 
         x, y = origin
-        overlay = frame_bgr.copy()
-        cv2.rectangle(overlay, (x, y), (x + width, y + height), (20, 20, 20), -1)
-        cv2.addWeighted(overlay, 0.76, frame_bgr, 0.24, 0, frame_bgr)
-        cv2.rectangle(frame_bgr, (x, y), (x + width, y + height), color, 3)
-        cv2.putText(frame_bgr, title, (x + 12, y + 24),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.52, (210, 210, 210), 1, cv2.LINE_AA)
-        cv2.putText(frame_bgr, status, (x + 12, y + 59),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.88, color, 2, cv2.LINE_AA)
-        max_chars = max(12, int(width / 8.5))
-        cv2.putText(frame_bgr, detail[:max_chars], (x + 12, y + 88),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (235, 235, 235), 1, cv2.LINE_AA)
+        pad = round(10 * unit)
+        thin, bold = max(1, round(unit)), max(2, round(2 * unit))
+        overlay = frame_bgr[y:y + height, x:x + width].copy()
+        overlay[:] = (20, 20, 20)
+        cv2.addWeighted(overlay, 0.72, frame_bgr[y:y + height, x:x + width], 0.28, 0,
+                        frame_bgr[y:y + height, x:x + width])
+        cv2.rectangle(frame_bgr, (x, y), (x + width, y + height), color, bold)
+        # 왼쪽: 제목과 상태, 아래 줄: 세부 값
+        cv2.putText(frame_bgr, title, (x + pad, y + round(22 * unit)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.48 * unit, (210, 210, 210), thin, cv2.LINE_AA)
+        cv2.putText(frame_bgr, status, (x + pad, y + round(48 * unit)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.78 * unit, color, bold, cv2.LINE_AA)
+        max_chars = max(12, int(width / (8.5 * unit)))
+        cv2.putText(frame_bgr, detail[:max_chars], (x + pad, y + round(68 * unit)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42 * unit, (235, 235, 235), thin, cv2.LINE_AA)
 
     def status_text(self) -> str:
         if self._last_state is None:

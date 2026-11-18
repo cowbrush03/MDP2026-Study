@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from camera import open_camera
-from detectors.study_seats import Detector
+from detectors.study_seats import FOOTER_HEIGHT, OVERLAY_BASE_HEIGHT, Detector
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
@@ -27,6 +27,11 @@ DEVICE_API_KEY = os.getenv("DEVICE_API_KEY", "")
 CAMERA_INDEX = int(os.getenv("CAMERA_INDEX", "0"))
 CAMERA_SOURCE = os.getenv("CAMERA_SOURCE", "auto")
 TELEMETRY_INTERVAL = float(os.getenv("SMART_SEAT_TELEMETRY_SECONDS", "1.0"))
+WINDOW_NAME = "AI Smart Study Seat Vision"
+# 1이면 전체화면으로 시작한다. 실행 중에는 F 키로 전환, Esc로 창 모드.
+START_FULLSCREEN = os.getenv("SMART_SEAT_FULLSCREEN", "0").strip().lower() in ("1", "true", "yes")
+# 카메라 영상이 이보다 작으면 이 너비로 키워서 그린다. 전체화면에서 글자가 흐려지지 않게 한다.
+DISPLAY_WIDTH = int(os.getenv("SMART_SEAT_DISPLAY_WIDTH", "1280"))
 
 
 class BackendClient:
@@ -98,6 +103,37 @@ class BackendClient:
         self.session.close()
 
 
+def set_fullscreen(enabled: bool) -> None:
+    cv2.setWindowProperty(WINDOW_NAME, cv2.WND_PROP_FULLSCREEN,
+                          cv2.WINDOW_FULLSCREEN if enabled else cv2.WINDOW_NORMAL)
+
+
+def to_display(frame):
+    """감지는 원본으로 하고, 화면 표시용 프레임만 키운다."""
+    height, width = frame.shape[:2]
+    if DISPLAY_WIDTH <= width:
+        return frame
+    scale = DISPLAY_WIDTH / width
+    return cv2.resize(frame, (DISPLAY_WIDTH, round(height * scale)),
+                      interpolation=cv2.INTER_LINEAR)
+
+
+def draw_footer(frame, backend_ok: Optional[bool], fullscreen: bool) -> None:
+    height, width = frame.shape[:2]
+    unit = height / OVERLAY_BASE_HEIGHT
+    top = height - round(FOOTER_HEIGHT * unit)
+    cv2.rectangle(frame, (0, top), (width, height), (20, 20, 20), -1)
+    baseline = height - round(10 * unit)
+    thin, bold = max(1, round(unit)), max(2, round(2 * unit))
+    connection = "BACKEND OK" if backend_ok else "BACKEND OFFLINE"
+    cv2.putText(frame, connection, (round(12 * unit), baseline), cv2.FONT_HERSHEY_SIMPLEX,
+                0.5 * unit, (0, 200, 0) if backend_ok else (0, 180, 255), bold, cv2.LINE_AA)
+    hint = f"R: recalibrate   F: {'window' if fullscreen else 'fullscreen'}   Q: quit"
+    (text_width, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_SIMPLEX, 0.45 * unit, thin)
+    cv2.putText(frame, hint, (width - text_width - round(12 * unit), baseline),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45 * unit, (255, 255, 255), thin, cv2.LINE_AA)
+
+
 class StudyClock:
     def __init__(self) -> None:
         self.seconds = 0.0
@@ -129,7 +165,10 @@ def main() -> int:
     last_signature = None
     calibration_id = None
     logger.info("스마트 학습 좌석 vision 시작: %s", camera.description)
-    logger.info("Q: 종료 / R: 새 방문자 기준 자세 재보정")
+    logger.info("Q: 종료 / R: 새 방문자 기준 자세 재보정 / F: 전체화면 전환")
+    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+    fullscreen = START_FULLSCREEN
+    set_fullscreen(fullscreen)
 
     try:
         while True:
@@ -147,7 +186,8 @@ def main() -> int:
                 detector.reset_baseline()
                 last_signature = None
             events = detector.detect(frame, {})
-            detector.draw(frame, events)
+            display = to_display(frame)
+            detector.draw(display, events)
             now = time.monotonic()
             if events:
                 event = events[0]
@@ -173,19 +213,13 @@ def main() -> int:
                     })
                     last_signature, last_sent_at = signature, now
 
-            connection = "BACKEND OK" if backend.last_send_ok else "BACKEND OFFLINE"
-            footer_y = frame.shape[0] - 34
-            cv2.rectangle(frame, (0, footer_y - 20), (frame.shape[1], frame.shape[0]),
-                          (20, 20, 20), -1)
-            cv2.putText(frame, connection, (12, footer_y), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55, (0, 200, 0) if backend.last_send_ok else (0, 180, 255),
-                        2, cv2.LINE_AA)
-            cv2.putText(frame, "R: recalibrate visitor  Q: quit", (12, footer_y + 22),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255),
-                        1, cv2.LINE_AA)
-            cv2.imshow("AI Smart Study Seat Vision", frame)
+            draw_footer(display, backend.last_send_ok, fullscreen)
+            cv2.imshow(WINDOW_NAME, display)
             key = cv2.waitKey(1) & 0xFF
-            if key in (ord("r"), ord("R")):
+            if key in (ord("f"), ord("F")) or (key == 27 and fullscreen):
+                fullscreen = not fullscreen
+                set_fullscreen(fullscreen)
+            elif key in (ord("r"), ord("R")):
                 detector.reset_baseline()
                 calibration_id = None
                 last_signature = None
