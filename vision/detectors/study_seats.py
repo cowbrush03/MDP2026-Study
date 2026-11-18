@@ -219,23 +219,19 @@ class Detector(FrameDetector):
             "feedback_targets": feedback_targets,
             "sensitivity": self.sensitivity,
         }
-        if ear is not None:
-            extra["ear"] = round(ear, 3)
-        if gaze_down is not None:
-            extra["gaze_down"] = round(gaze_down, 2)
-        if blink is not None:
-            extra["blink"] = round(blink, 2)
-        if self._tracker.drop_ratio is not None:
-            extra["head_drop_ratio"] = round(self._tracker.drop_ratio, 3)
-        extra["looking_down"] = self._tracker.looking_down
-        if state.nose_y is not None:
-            extra["nose_y"] = round(state.nose_y, 4)
-        if state.baseline_y is not None:
-            extra["baseline_y"] = round(state.baseline_y, 4)
-        if face_height is not None:
-            extra["face_height"] = round(face_height, 4)
-        if roll_degrees is not None:
-            extra["head_roll_degrees"] = round(roll_degrees, 1)
+        # 판정에 쓴 측정값은 화면 확인·튜닝용이라 한 키로 묶는다.
+        # 백엔드는 extra 키를 20개(MAX_EXTRA_KEYS)까지만 받는다.
+        metrics = {
+            "ear": ear, "blink": blink, "gaze_down": gaze_down,
+            "head_drop_ratio": self._tracker.drop_ratio, "nose_y": state.nose_y,
+            "baseline_y": state.baseline_y, "face_height": face_height,
+            "head_roll_degrees": roll_degrees,
+        }
+        digits = {"nose_y": 4, "baseline_y": 4, "face_height": 4, "head_roll_degrees": 1, "ear": 3,
+                  "head_drop_ratio": 3}
+        extra["metrics"] = {name: round(value, digits.get(name, 2))
+                            for name, value in metrics.items() if value is not None}
+        extra["metrics"]["looking_down"] = self._tracker.looking_down
         if state.drowsiness_detected and state.posture_status == "TURTLE_NECK":
             extra["warning"] = "COMBINED"
         elif state.drowsiness_detected:
@@ -279,7 +275,7 @@ class Detector(FrameDetector):
             posture_color = (0, 80, 255)
         elif occupied and posture == "GOOD":
             posture_status = "GOOD"
-            drop = extra.get("head_drop_ratio")
+            drop = extra.get("metrics", {}).get("head_drop_ratio")
             posture_detail = "Posture is stable" if drop is None else f"Drop {drop:+.2f}"
             posture_color = (0, 190, 0)
         elif occupied and face_missing:
@@ -304,9 +300,10 @@ class Detector(FrameDetector):
             drowsy_color = (0, 170, 255)
         elif occupied:
             drowsy_status = "AWAKE"
-            drowsy_detail = (f"EAR {extra.get('ear', '-')} B {extra.get('blink', '-')} "
-                             f"G {extra.get('gaze_down', '-')}"
-                             + (" DOWN" if extra.get("looking_down") else ""))
+            m = extra.get("metrics", {})
+            drowsy_detail = (f"EAR {m.get('ear', '-')} B {m.get('blink', '-')} "
+                             f"G {m.get('gaze_down', '-')}"
+                             + (" DOWN" if m.get("looking_down") else ""))
             drowsy_color = (0, 190, 0)
 
         frame_height, frame_width = frame_bgr.shape[:2]
