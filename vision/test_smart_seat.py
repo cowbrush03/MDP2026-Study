@@ -30,12 +30,32 @@ class SeatStateTrackerTests(unittest.TestCase):
         state = self.update(1.9, nose_y=0.45)
         self.assertEqual("GOOD", state.posture_status)
 
-    def test_severe_head_drop_is_reported_after_hold_time(self) -> None:
+    def test_head_drop_alone_is_allowed_for_reading(self) -> None:
         self.update(0.0)
         self.update(1.0, nose_y=0.49)
-        state = self.update(1.9, nose_y=0.49)
+        self.assertEqual("GOOD", self.update(5.0, nose_y=0.49).posture_status)
+
+    def test_head_drop_with_forward_lean_is_reported(self) -> None:
+        self.update(0.0)
+        self.update(1.0, nose_y=0.49, face_height=0.36)
+        state = self.update(1.9, nose_y=0.49, face_height=0.36)
         self.assertEqual("TURTLE_NECK", state.posture_status)
         self.assertIn("HEAD_DROPPED", state.posture_reasons)
+        self.assertIn("LEANED_FORWARD", state.posture_reasons)
+
+    def test_extreme_head_drop_is_reported_after_hold_time(self) -> None:
+        self.update(0.0)
+        extreme = 0.40 + 0.30 * 0.42
+        self.update(1.0, nose_y=extreme)
+        state = self.update(1.9, nose_y=extreme)
+        self.assertEqual("TURTLE_NECK", state.posture_status)
+        self.assertIn("HEAD_DROPPED", state.posture_reasons)
+
+    def test_drop_ratio_uses_calibrated_face_height(self) -> None:
+        self.update(0.0)
+        # 고개를 숙이면 화면 속 얼굴 높이가 줄어도 비율이 부풀지 않는다.
+        self.update(1.0, nose_y=0.43, face_height=0.20)
+        self.assertAlmostEqual(0.10, self.tracker.drop_ratio)
 
     def test_forward_lean_is_detected_by_face_scale(self) -> None:
         self.update(0.0)
@@ -123,18 +143,32 @@ class SeatStateTrackerTests(unittest.TestCase):
     def test_looking_down_needs_lower_ear_and_longer_closure(self) -> None:
         self.update(0.0)
         # 고개를 숙여 눈꺼풀이 덮여 보이는 정도(EAR 0.17)는 졸음이 아니다.
-        down = {"nose_y": 0.40 + 0.30 * 0.12, "ear": 0.17}
+        down = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.17}
         self.update(1.0, **down)
         self.assertFalse(self.update(10.0, **down).drowsiness_detected)
         # 시선만 아래로 내려도(gaze_down) 같은 기준을 쓴다.
         self.update(11.0)
         self.update(12.0, ear=0.17, gaze_down=0.7)
         self.assertFalse(self.update(20.0, ear=0.17, gaze_down=0.7).drowsiness_detected)
-        # 아래를 보면서 정말 눈을 감으면 기본 시간의 2배가 지난 뒤 졸음으로 본다.
-        closed = {"nose_y": 0.40 + 0.30 * 0.12, "ear": 0.08}
-        self.update(21.0, **closed)
-        self.assertFalse(self.update(24.5, **closed).drowsiness_detected)
-        self.assertTrue(self.update(25.1, **closed).drowsiness_detected)
+        # 아래를 볼 때는 EAR이 아주 낮아도 감은 눈 점수(blink)가 없으면 졸음이 아니다.
+        hooded = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.08, "blink": 0.5}
+        self.update(21.0, **hooded)
+        self.assertFalse(self.update(30.0, **hooded).drowsiness_detected)
+        # 감은 눈 점수까지 높으면 기본 시간의 2배가 지난 뒤 졸음으로 본다.
+        closed = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.08, "blink": 0.95}
+        self.update(31.0, **closed)
+        self.assertFalse(self.update(34.5, **closed).drowsiness_detected)
+        self.assertTrue(self.update(35.1, **closed).drowsiness_detected)
+
+    def test_gaze_down_is_relative_to_calibrated_gaze(self) -> None:
+        tracker = SeatStateTracker(calibration_seconds=0.5, measurement_alpha=1.0)
+        # 카메라 위치 때문에 정면에서도 시선 아래 점수가 0.5로 나오는 사람
+        tracker.update(now=0.0, **self.normal, gaze_down=0.5)
+        tracker.update(now=0.6, **self.normal, gaze_down=0.5)
+        tracker.update(now=1.0, **self.normal, gaze_down=0.6)
+        self.assertFalse(tracker.looking_down)
+        tracker.update(now=1.5, **self.normal, gaze_down=0.8)
+        self.assertTrue(tracker.looking_down)
 
     def test_front_facing_eye_closure_keeps_original_timing(self) -> None:
         self.update(0.0)
@@ -163,11 +197,15 @@ class SeatStateTrackerTests(unittest.TestCase):
         dropped = {**self.normal, "nose_y": 0.40 + 0.30 * 0.35}
         tracker.update(now=1.0, **dropped)
         self.assertEqual("GOOD", tracker.update(now=4.0, **dropped).posture_status)
-        # 훨씬 깊게 엎드리면 유지 시간이 지난 뒤 경고한다.
-        slumped = {**self.normal, "nose_y": 0.40 + 0.30 * 0.45}
-        tracker.update(now=5.0, **slumped)
-        self.assertEqual("GOOD", tracker.update(now=6.5, **slumped).posture_status)
-        state = tracker.update(now=7.1, **slumped)
+        # 책을 보느라 더 숙여도(0.45) 고개 숙임만으로는 경고하지 않는다.
+        reading = {**self.normal, "nose_y": 0.40 + 0.30 * 0.45}
+        tracker.update(now=5.0, **reading)
+        self.assertEqual("GOOD", tracker.update(now=9.0, **reading).posture_status)
+        # 책상에 엎드릴 정도로 깊이 숙이면 유지 시간이 지난 뒤 경고한다.
+        slumped = {**self.normal, "nose_y": 0.40 + 0.30 * 0.70}
+        tracker.update(now=10.0, **slumped)
+        self.assertEqual("GOOD", tracker.update(now=11.5, **slumped).posture_status)
+        state = tracker.update(now=12.1, **slumped)
         self.assertEqual("TURTLE_NECK", state.posture_status)
         self.assertIn("HEAD_DROPPED", state.posture_reasons)
 
