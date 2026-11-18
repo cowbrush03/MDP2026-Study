@@ -26,19 +26,18 @@ class SeatStateTracker:
                  severe_drop_ratio: float = 0.25, face_missing_seconds: float = 3.0,
                  posture_hold_seconds: float = 0.8, calibration_seconds: float = 1.2,
                  measurement_alpha: float = 0.25, open_ear_ratio: float = 0.75,
-                 head_down_ratio: float = 0.12, gaze_down_delta: float = 0.25,
+                 head_down_ratio: float = 0.12,
                  look_down_ear_scale: float = 0.75,
                  look_down_drowsy_scale: float = 2.0,
-                 down_blink_threshold: float = 0.85,
+                 down_blink_threshold: float = 0.6,
                  extreme_drop_ratio: Optional[float] = None) -> None:
         self.ear_threshold = ear_threshold
         # 보정 때 잰 본인의 뜬 눈 EAR에 이 비율을 곱한 값이 고정 기준보다 낮으면 그 값을 쓴다.
         self.open_ear_ratio = open_ear_ratio
-        # 보정 때보다 고개(코 위치)가 이만큼 내려가거나, 시선 아래 점수가 보정 때보다
-        # 이만큼 커지면 '아래를 보는 중'으로 본다. 카메라 위치마다 평소 점수가 달라 보정값과 비교한다.
+        # 보정 때보다 고개(코 위치)가 이만큼 내려가면 '고개를 숙인 중'으로 본다.
+        # 시선 아래 점수(eyeLookDown)는 눈을 감기만 해도 함께 올라가서 판단에 쓰지 않는다.
         self.head_down_ratio = head_down_ratio
-        self.gaze_down_delta = gaze_down_delta
-        # 아래를 볼 때는 눈꺼풀이 덮여 EAR만으로는 감은 눈과 구분이 안 된다.
+        # 고개를 숙이면 눈꺼풀이 덮여 EAR만으로는 감은 눈과 구분이 안 된다.
         # 더 작은 EAR, 감은 눈 점수(eyeBlink), 더 긴 시간을 모두 만족해야 졸음으로 본다.
         self.look_down_ear_scale = look_down_ear_scale
         self.look_down_drowsy_scale = look_down_drowsy_scale
@@ -66,7 +65,6 @@ class SeatStateTracker:
         self._calibration_started: Optional[float] = None
         self._calibration_samples = 0
         self._baseline_ear: Optional[float] = None
-        self._baseline_gaze: Optional[float] = None
         self._smoothed: Optional[Tuple[float, float, float, float, float, float]] = None
         self.looking_down = False
         self.drop_ratio: Optional[float] = None
@@ -104,7 +102,6 @@ class SeatStateTracker:
         if self._baseline_y is None:
             self._set_baseline(nose_y, nose_x, face_height, roll_degrees)
             self._baseline_ear = ear
-            self._baseline_gaze = gaze_down
             self._calibration_started = now
             self._calibration_samples = 1
         if (self._calibration_started is not None and
@@ -114,9 +111,6 @@ class SeatStateTracker:
             self._adapt_baseline(nose_y, nose_x, face_height, roll_degrees, weight)
             assert self._baseline_ear is not None
             self._baseline_ear += weight * (ear - self._baseline_ear)
-            if gaze_down is not None:
-                self._baseline_gaze = (gaze_down if self._baseline_gaze is None else
-                                       self._baseline_gaze + weight * (gaze_down - self._baseline_gaze))
             self._closed_since = None
             return self._state(True, False, "UNKNOWN", ("CALIBRATING",),
                                0.0, nose_y)
@@ -127,10 +121,7 @@ class SeatStateTracker:
         # 고개를 숙이면 화면 속 얼굴 높이가 줄어 비율이 부풀므로 보정 때 얼굴 높이로 나눈다.
         drop_ratio = (nose_y - self._baseline_y) / self._baseline_face_height
         self.drop_ratio = drop_ratio
-        gaze_delta = (None if gaze_down is None
-                      else gaze_down - (self._baseline_gaze or 0.0))
-        self.looking_down = (drop_ratio >= self.head_down_ratio or
-                             (gaze_delta is not None and gaze_delta >= self.gaze_down_delta))
+        self.looking_down = drop_ratio >= self.head_down_ratio
         threshold = self.ear_threshold
         if self._baseline_ear is not None:
             threshold = min(threshold, self._baseline_ear * self.open_ear_ratio)
@@ -200,7 +191,6 @@ class SeatStateTracker:
         self._baseline_y = self._baseline_x = None
         self._baseline_face_height = self._baseline_roll = None
         self._baseline_ear = None
-        self._baseline_gaze = None
         self._calibration_started = None
         self._calibration_samples = 0
         self._smoothed = None

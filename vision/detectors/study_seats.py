@@ -100,8 +100,7 @@ class Detector(FrameDetector):
             calibration_seconds=_env_float("SMART_SEAT_CALIBRATION_SECONDS", 1.2),
             measurement_alpha=_env_float("SMART_SEAT_SMOOTHING_ALPHA", 0.25),
             head_down_ratio=_env_float("SMART_SEAT_HEAD_DOWN_RATIO", 0.12),
-            gaze_down_delta=_env_float("SMART_SEAT_GAZE_DOWN_DELTA", 0.25),
-            down_blink_threshold=_env_float("SMART_SEAT_DOWN_BLINK_THRESHOLD", 0.85),
+            down_blink_threshold=_env_float("SMART_SEAT_DOWN_BLINK_THRESHOLD", 0.6),
             extreme_drop_ratio=_env_float("SMART_SEAT_EXTREME_DROP_RATIO", profile["severe_drop"] * 1.6),
         )
         try:
@@ -301,9 +300,11 @@ class Detector(FrameDetector):
         elif occupied:
             drowsy_status = "AWAKE"
             m = extra.get("metrics", {})
+            closing = extra.get("eyes_closed_seconds") or 0
             drowsy_detail = (f"EAR {m.get('ear', '-')} B {m.get('blink', '-')} "
                              f"G {m.get('gaze_down', '-')}"
-                             + (" DOWN" if m.get("looking_down") else ""))
+                             + (" DOWN" if m.get("looking_down") else "")
+                             + (f" closed {closing:.1f}s" if closing else ""))
             drowsy_color = (0, 190, 0)
 
         frame_height, frame_width = frame_bgr.shape[:2]

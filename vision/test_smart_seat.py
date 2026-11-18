@@ -146,29 +146,24 @@ class SeatStateTrackerTests(unittest.TestCase):
         down = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.17}
         self.update(1.0, **down)
         self.assertFalse(self.update(10.0, **down).drowsiness_detected)
-        # 시선만 아래로 내려도(gaze_down) 같은 기준을 쓴다.
-        self.update(11.0)
-        self.update(12.0, ear=0.17, gaze_down=0.7)
-        self.assertFalse(self.update(20.0, ear=0.17, gaze_down=0.7).drowsiness_detected)
-        # 아래를 볼 때는 EAR이 아주 낮아도 감은 눈 점수(blink)가 없으면 졸음이 아니다.
+        # 고개를 숙였을 때는 EAR이 아주 낮아도 감은 눈 점수(blink)가 없으면 졸음이 아니다.
         hooded = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.08, "blink": 0.5}
         self.update(21.0, **hooded)
         self.assertFalse(self.update(30.0, **hooded).drowsiness_detected)
         # 감은 눈 점수까지 높으면 기본 시간의 2배가 지난 뒤 졸음으로 본다.
-        closed = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.08, "blink": 0.95}
+        closed = {"nose_y": 0.40 + 0.30 * 0.15, "ear": 0.08, "blink": 0.7}
         self.update(31.0, **closed)
         self.assertFalse(self.update(34.5, **closed).drowsiness_detected)
         self.assertTrue(self.update(35.1, **closed).drowsiness_detected)
 
-    def test_gaze_down_is_relative_to_calibrated_gaze(self) -> None:
-        tracker = SeatStateTracker(calibration_seconds=0.5, measurement_alpha=1.0)
-        # 카메라 위치 때문에 정면에서도 시선 아래 점수가 0.5로 나오는 사람
-        tracker.update(now=0.0, **self.normal, gaze_down=0.5)
-        tracker.update(now=0.6, **self.normal, gaze_down=0.5)
-        tracker.update(now=1.0, **self.normal, gaze_down=0.6)
-        self.assertFalse(tracker.looking_down)
-        tracker.update(now=1.5, **self.normal, gaze_down=0.8)
-        self.assertTrue(tracker.looking_down)
+    def test_eye_closure_facing_front_is_detected_even_if_gaze_score_rises(self) -> None:
+        # 눈을 감으면 시선 아래 점수도 같이 오르지만, 고개를 숙이지 않았으면 기본 기준을 쓴다.
+        self.update(0.0)
+        closed = {"ear": 0.10, "gaze_down": 0.9, "blink": 0.5}
+        self.update(1.0, **closed)
+        state = self.update(3.1, **closed)
+        self.assertFalse(self.tracker.looking_down)
+        self.assertTrue(state.drowsiness_detected)
 
     def test_front_facing_eye_closure_keeps_original_timing(self) -> None:
         self.update(0.0)
