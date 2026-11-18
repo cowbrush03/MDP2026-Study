@@ -94,6 +94,10 @@ class Detector(FrameDetector):
             face_missing_seconds=_env_float("SMART_SEAT_FACE_MISSING_SECONDS", 3.0),
             calibration_seconds=_env_float("SMART_SEAT_CALIBRATION_SECONDS", 1.2),
             measurement_alpha=_env_float("SMART_SEAT_SMOOTHING_ALPHA", 0.25),
+            head_down_ratio=_env_float("SMART_SEAT_HEAD_DOWN_RATIO", 0.12),
+            gaze_down_delta=_env_float("SMART_SEAT_GAZE_DOWN_DELTA", 0.25),
+            down_blink_threshold=_env_float("SMART_SEAT_DOWN_BLINK_THRESHOLD", 0.85),
+            extreme_drop_ratio=_env_float("SMART_SEAT_EXTREME_DROP_RATIO", profile["severe_drop"] * 1.6),
         )
         try:
             import mediapipe as mp
@@ -147,11 +151,14 @@ class Detector(FrameDetector):
         face_width: Optional[float] = None
         roll_degrees: Optional[float] = None
         gaze_down: Optional[float] = None
+        blink: Optional[float] = None
         self._last_face_points = []
         if face is not None and result.face_blendshapes:
             scores = {c.category_name: float(c.score) for c in result.face_blendshapes[0]}
             looks = [scores[name] for name in ("eyeLookDownLeft", "eyeLookDownRight") if name in scores]
             gaze_down = sum(looks) / len(looks) if looks else None
+            blinks = [scores[name] for name in ("eyeBlinkLeft", "eyeBlinkRight") if name in scores]
+            blink = sum(blinks) / len(blinks) if blinks else None
         if face is not None:
             landmarks = face
             ear = (
@@ -184,6 +191,7 @@ class Detector(FrameDetector):
             face_width=face_width,
             roll_degrees=roll_degrees,
             gaze_down=gaze_down,
+            blink=blink,
         )
         self._last_state = state
 
@@ -209,6 +217,10 @@ class Detector(FrameDetector):
             extra["ear"] = round(ear, 3)
         if gaze_down is not None:
             extra["gaze_down"] = round(gaze_down, 2)
+        if blink is not None:
+            extra["blink"] = round(blink, 2)
+        if self._tracker.drop_ratio is not None:
+            extra["head_drop_ratio"] = round(self._tracker.drop_ratio, 3)
         extra["looking_down"] = self._tracker.looking_down
         if state.nose_y is not None:
             extra["nose_y"] = round(state.nose_y, 4)
@@ -260,7 +272,9 @@ class Detector(FrameDetector):
             posture_detail = " / ".join(reasons) or "BAD POSTURE"
             posture_color = (0, 80, 255)
         elif occupied and posture == "GOOD":
-            posture_status, posture_detail = "GOOD", "Posture is stable"
+            posture_status = "GOOD"
+            drop = extra.get("head_drop_ratio")
+            posture_detail = "Posture is stable" if drop is None else f"Drop {drop:+.2f}"
             posture_color = (0, 190, 0)
         elif occupied and face_missing:
             posture_status, posture_detail = "NO FACE", "Waiting before pausing"
@@ -284,8 +298,9 @@ class Detector(FrameDetector):
             drowsy_color = (0, 170, 255)
         elif occupied:
             drowsy_status = "AWAKE"
-            drowsy_detail = f"EAR {extra.get('ear', '-')}" + (
-                " (looking down)" if extra.get("looking_down") else "")
+            drowsy_detail = (f"EAR {extra.get('ear', '-')} B {extra.get('blink', '-')} "
+                             f"G {extra.get('gaze_down', '-')}"
+                             + (" DOWN" if extra.get("looking_down") else ""))
             drowsy_color = (0, 190, 0)
 
         landmark_color = (0, 0, 255) if drowsy or posture == "TURTLE_NECK" else (0, 200, 0)
