@@ -214,6 +214,121 @@ class SeatStateTrackerTests(unittest.TestCase):
         self.assertEqual("GOOD", ready.posture_status)
 
 
+class HeadDownDrowsinessTests(unittest.TestCase):
+    """고개를 숙였을 때의 졸음 판단: 방법 2(뜬 눈 자동 학습), 방법 3(고개 움직임)."""
+
+    normal = dict(occupied=True, ear=0.30, nose_y=0.40, nose_x=0.50,
+                  face_height=0.30, face_width=0.24, roll_degrees=0.0)
+
+    def tracker(self, **options) -> SeatStateTracker:
+        tracker = SeatStateTracker(calibration_seconds=0.0, measurement_alpha=1.0, **options)
+        tracker.update(now=0.0, **self.normal)
+        return tracker
+
+    def feed(self, tracker, start, end, step=0.1, **changes):
+        state, now = None, start
+        while now <= end + 1e-9:
+            state = tracker.update(now=round(now, 3), **{**self.normal, **changes})
+            now += step
+        return state
+
+    @staticmethod
+    def down(ratio):
+        return 0.40 + 0.30 * ratio
+
+    def test_adaptive_learns_open_eye_ear_while_head_down(self) -> None:
+        tracker = self.tracker(down_adaptive=True, down_min_samples=5)
+        # 숙여서 책을 볼 때 뜬 눈 EAR이 0.15로 낮게 나오는 사람: 고정 기준(0.21×0.75)이면 감은 눈
+        state = self.feed(tracker, 0.1, 10.0, nose_y=self.down(0.2), ear=0.15)
+        self.assertFalse(state.drowsiness_detected)
+        self.assertAlmostEqual(0.15, tracker.down_open_ear)
+        # 학습값의 0.6배(0.09)보다 확실히 작아져야 감은 눈. 숙였을 때는 2배(4초) 필요
+        self.assertFalse(self.feed(tracker, 10.1, 13.0, nose_y=self.down(0.2), ear=0.06)
+                         .drowsiness_detected)
+        state = self.feed(tracker, 13.1, 14.3, nose_y=self.down(0.2), ear=0.06)
+        self.assertTrue(state.drowsiness_detected)
+        self.assertEqual("EYES", tracker.drowsy_reason)
+        # 감은 눈으로 본 프레임은 학습하지 않아 기준이 내려가지 않는다
+        self.assertAlmostEqual(0.15, tracker.down_open_ear)
+
+    def test_adaptive_ignores_slightly_lower_ear(self) -> None:
+        tracker = self.tracker(down_adaptive=True, down_min_samples=5)
+        self.feed(tracker, 0.1, 5.0, nose_y=self.down(0.2), ear=0.15)
+        state = self.feed(tracker, 5.1, 20.0, nose_y=self.down(0.2), ear=0.11, blink=0.9)
+        self.assertFalse(state.drowsiness_detected)
+
+    def test_adaptive_uses_fixed_rule_until_learned(self) -> None:
+        tracker = self.tracker(down_adaptive=True, down_min_samples=1000)
+        state = self.feed(tracker, 0.1, 4.5, nose_y=self.down(0.2), ear=0.08, blink=0.7)
+        self.assertIsNone(tracker.down_open_ear)
+        self.assertTrue(state.drowsiness_detected)
+
+    def nod(self, tracker, start):
+        """0.3초에 걸쳐 0.25만큼 떨어졌다가 0.4초 만에 다시 드는 꾸벅임 한 번"""
+        for i, ratio in enumerate((0.08, 0.17, 0.25, 0.15, 0.05, 0.0)):
+            state = tracker.update(now=round(start + 0.1 * (i + 1), 3),
+                                   **{**self.normal, "nose_y": self.down(ratio)})
+        return state
+
+    def test_repeated_nodding_is_drowsiness(self) -> None:
+        tracker = self.tracker(nod_detection=True)
+        self.feed(tracker, 0.1, 2.0)
+        self.assertFalse(self.nod(tracker, 2.0).drowsiness_detected)
+        self.assertEqual(1, tracker.nod_count_in_window)
+        self.feed(tracker, 2.7, 5.0)
+        state = self.nod(tracker, 5.0)
+        self.assertTrue(state.drowsiness_detected)
+        self.assertEqual("NOD", tracker.drowsy_reason)
+        # 경고는 잠깐 유지된 뒤 풀린다
+        self.assertFalse(self.feed(tracker, 5.7, 10.0).drowsiness_detected)
+
+    def test_nods_far_apart_are_not_drowsiness(self) -> None:
+        tracker = self.tracker(nod_detection=True, nod_window_seconds=20.0)
+        self.nod(tracker, 1.0)
+        self.feed(tracker, 1.7, 30.0)
+        self.assertFalse(self.nod(tracker, 30.0).drowsiness_detected)
+
+    def test_reading_with_head_down_is_not_drowsiness(self) -> None:
+        tracker = self.tracker(nod_detection=True)
+        # 천천히 숙여서 그대로 읽음: 꾸벅임도 아니고, 엎드릴 만큼 깊지도 않다
+        for i in range(1, 11):
+            tracker.update(now=0.2 * i, **{**self.normal, "nose_y": self.down(0.03 * i)})
+        state = self.feed(tracker, 2.1, 30.0, nose_y=self.down(0.3))
+        self.assertFalse(state.drowsiness_detected)
+
+    def test_nod_only_mode_ignores_eyes_when_head_down(self) -> None:
+        tracker = self.tracker(nod_detection=True)
+        state = self.feed(tracker, 0.1, 10.0, nose_y=self.down(0.2), ear=0.05, blink=0.95)
+        self.assertFalse(state.drowsiness_detected)
+        # 정면에서는 눈으로 판단한다
+        state = self.feed(tracker, 10.1, 12.5, ear=0.05)
+        self.assertTrue(state.drowsiness_detected)
+
+    def test_deep_still_head_drop_is_drowsiness(self) -> None:
+        tracker = self.tracker(nod_detection=True, still_seconds=10.0)
+        for i in range(1, 6):
+            tracker.update(now=0.4 * i, **{**self.normal, "nose_y": self.down(0.09 * i)})
+        self.assertFalse(self.feed(tracker, 2.1, 11.0, nose_y=self.down(0.45)).drowsiness_detected)
+        state = self.feed(tracker, 11.1, 12.5, nose_y=self.down(0.46))
+        self.assertTrue(state.drowsiness_detected)
+        self.assertEqual("STILL", tracker.drowsy_reason)
+
+    def test_env_switches_turn_each_method_off(self) -> None:
+        try:
+            from unittest.mock import patch
+            from detectors.study_seats import Detector
+            with patch.dict("os.environ", {"SMART_SEAT_DOWN_ADAPTIVE": "0",
+                                           "SMART_SEAT_NOD_DETECTION": "1"}):
+                detector = Detector()
+        except Exception as exc:  # mediapipe·모델이 없는 환경
+            self.skipTest(f"Detector unavailable: {exc}")
+        try:
+            self.assertFalse(detector._tracker.down_adaptive)
+            self.assertTrue(detector._tracker.nod_detection)
+        finally:
+            detector.close()
+
+
 class TelemetryContractTests(unittest.TestCase):
     def test_extra_fits_backend_key_limit(self) -> None:
         try:

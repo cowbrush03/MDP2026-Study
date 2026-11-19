@@ -55,6 +55,21 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        logger.warning("%s must be an integer; using %s", name, default)
+        return default
+
+
 def _distance(a: Any, b: Any) -> float:
     return math.hypot(a.x - b.x, a.y - b.y)
 
@@ -102,7 +117,19 @@ class Detector(FrameDetector):
             head_down_ratio=_env_float("SMART_SEAT_HEAD_DOWN_RATIO", 0.12),
             down_blink_threshold=_env_float("SMART_SEAT_DOWN_BLINK_THRESHOLD", 0.6),
             extreme_drop_ratio=_env_float("SMART_SEAT_EXTREME_DROP_RATIO", profile["severe_drop"] * 1.6),
+            # 방법 2: 숙였을 때 본인 뜬 눈 EAR 자동 학습
+            down_adaptive=_env_bool("SMART_SEAT_DOWN_ADAPTIVE", True),
+            down_open_ratio=_env_float("SMART_SEAT_DOWN_OPEN_RATIO", 0.6),
+            # 방법 3: 숙였을 때 고개 움직임(꾸벅임·깊이 숙인 채 정지)으로 졸음 판단
+            nod_detection=_env_bool("SMART_SEAT_NOD_DETECTION", True),
+            nod_drop_ratio=_env_float("SMART_SEAT_NOD_DROP_RATIO", 0.15),
+            nod_count=_env_int("SMART_SEAT_NOD_COUNT", 2),
+            nod_window_seconds=_env_float("SMART_SEAT_NOD_WINDOW_SECONDS", 60.0),
+            still_seconds=_env_float("SMART_SEAT_STILL_SECONDS", 10.0),
         )
+        logger.info("고개 숙임 졸음 판단: 자동 학습 %s, 고개 움직임 %s",
+                    "ON" if self._tracker.down_adaptive else "OFF",
+                    "ON" if self._tracker.nod_detection else "OFF")
         try:
             import mediapipe as mp
             from mediapipe.tasks import python as mp_python
@@ -225,12 +252,17 @@ class Detector(FrameDetector):
             "head_drop_ratio": self._tracker.drop_ratio, "nose_y": state.nose_y,
             "baseline_y": state.baseline_y, "face_height": face_height,
             "head_roll_degrees": roll_degrees,
+            "down_open_ear": self._tracker.down_open_ear,
         }
         digits = {"nose_y": 4, "baseline_y": 4, "face_height": 4, "head_roll_degrees": 1, "ear": 3,
                   "head_drop_ratio": 3}
         extra["metrics"] = {name: round(value, digits.get(name, 2))
                             for name, value in metrics.items() if value is not None}
         extra["metrics"]["looking_down"] = self._tracker.looking_down
+        if self._tracker.drowsy_reason:
+            extra["metrics"]["drowsy_reason"] = self._tracker.drowsy_reason
+        if self._tracker.nod_detection:
+            extra["metrics"]["nods"] = self._tracker.nod_count_in_window
         if state.drowsiness_detected and state.posture_status == "TURTLE_NECK":
             extra["warning"] = "COMBINED"
         elif state.drowsiness_detected:
@@ -292,7 +324,10 @@ class Detector(FrameDetector):
             drowsy_color = (0, 200, 255)
         elif occupied and drowsy:
             drowsy_status = "DROWSY"
-            drowsy_detail = f"Eyes closed {extra['eyes_closed_seconds']:.1f}s"
+            reason = extra.get("metrics", {}).get("drowsy_reason")
+            drowsy_detail = ("Head nodding" if reason == "NOD"
+                             else "Head down, not moving" if reason == "STILL"
+                             else f"Eyes closed {extra['eyes_closed_seconds']:.1f}s")
             drowsy_color = (0, 0, 255)
         elif occupied and face_missing:
             drowsy_status, drowsy_detail = "NO FACE", "Drowsiness unavailable"
@@ -301,10 +336,12 @@ class Detector(FrameDetector):
             drowsy_status = "AWAKE"
             m = extra.get("metrics", {})
             closing = extra.get("eyes_closed_seconds") or 0
-            drowsy_detail = (f"EAR {m.get('ear', '-')} B {m.get('blink', '-')} "
-                             f"G {m.get('gaze_down', '-')}"
-                             + (" DOWN" if m.get("looking_down") else "")
-                             + (f" closed {closing:.1f}s" if closing else ""))
+            # DOWN/0.16 = 고개 숙임 중, 학습된 숙였을 때 뜬 눈 EAR / N nod = 최근 꾸벅임 횟수
+            drowsy_detail = (f"EAR {m.get('ear', '-')} B {m.get('blink', '-')}"
+                             + ((" DOWN" + (f"/{m['down_open_ear']}" if "down_open_ear" in m else ""))
+                                if m.get("looking_down") else "")
+                             + (f" nod{m['nods']}" if m.get("nods") else "")
+                             + (f" {closing:.1f}s" if closing else ""))
             drowsy_color = (0, 190, 0)
 
         frame_height, frame_width = frame_bgr.shape[:2]
@@ -343,7 +380,7 @@ class Detector(FrameDetector):
                     cv2.FONT_HERSHEY_SIMPLEX, 0.48 * unit, (210, 210, 210), thin, cv2.LINE_AA)
         cv2.putText(frame_bgr, status, (x + pad, y + round(48 * unit)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.78 * unit, color, bold, cv2.LINE_AA)
-        max_chars = max(12, int(width / (8.5 * unit)))
+        max_chars = max(12, int(width / (8.0 * unit)))
         cv2.putText(frame_bgr, detail[:max_chars], (x + pad, y + round(68 * unit)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.42 * unit, (235, 235, 235), thin, cv2.LINE_AA)
 
