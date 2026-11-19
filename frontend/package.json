@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:study-seat": "node --experimental-strip-types --test scenarios/studySeatEngine.test.ts scenarios/seatLightMemory.test.ts lib/latestCommandQueue.test.ts lib/studyResults.test.ts"
+    "test:study-seat": "node --experimental-strip-types --test scenarios/studySeatEngine.test.ts scenarios/seatLightMemory.test.ts lib/latestCommandQueue.test.ts lib/studyResults.test.ts scenarios/seatSleep.test.ts"
   },
   "dependencies": {
     "lucide-react": "^1.41.0",

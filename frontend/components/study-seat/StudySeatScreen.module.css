@@ -197,6 +197,13 @@
   .modalHeader h2 { font-size: 28px; }
   .developerToggle { font-size: 20px; padding: 18px; }
 }
+/* 절전 화면: 화면을 거의 꺼진 것처럼 어둡게 두고 시계와 안내만 희미하게 보여 준다. */
+.sleep { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; background: #000; color: #3d454c; cursor: pointer; animation: sleepFade 600ms ease-out; }
+.sleepClock { font-size: clamp(72px, 9vw, 160px); font-weight: 500; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.sleepHint { font-size: 22px; color: #30373d; }
+@keyframes sleepFade { from { opacity: 0; } to { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
+  .sleep { animation: none; }
   .screen, .screen button, .switchTrack span { transition: none; }
 }

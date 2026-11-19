@@ -9,6 +9,7 @@ import { SeatLightMemory } from "../scenarios/seatLightMemory";
 
 import { useStudySeat } from "../scenarios/useStudySeat";
 import { useStudyResult } from "../scenarios/useStudyResult";
+import { useSeatSleep } from "../scenarios/useSeatSleep";
 import type { FeedbackTarget } from "../scenarios/studySeatEngine";
 import { FEEDBACK_SLOTS } from "../scenarios/studySeatEngine";
 
@@ -103,6 +104,27 @@ export default function Page() {
 
   const result = useStudyResult();
 
+  // 절전 모드: 시작·결과 화면에서 사람이 1분 동안 없으면 조명과 화면을 끄고,
+  // 초음파와 카메라로 사람을 확인하거나 화면을 터치하면 다시 켠다.
+  const { sleeping, activity } = useSeatSleep(onVision, onSensor, connected, studyState, {
+    onSleep: () => {
+      // 결과 화면에서 잠들면 다음 사람에게 이전 QR이 보이지 않게 처음 화면으로 돌린다.
+      if (studyState === "finished") {
+        result.clear();
+        reset();
+      }
+      pausedLight.current.clear();
+      setLedOn(false);
+      controlLed(false);
+      stopVibration();
+    },
+    onWake: () => {
+      setControlError(null);
+      setLedOn(true);
+      controlLed(true);
+    },
+  });
+
   const startStudy = () => {
     result.clear();
     pausedLight.current.clear();
@@ -188,6 +210,7 @@ export default function Page() {
     resultSaving={result.saving} resultError={result.error} resultExpiresAt={result.expiresAt} onResultRetry={result.retry}
     onStart={startStudy} onResume={resumeStudy} onFinish={finishStudy} onRetry={retryCalibration}
     onPause={pauseStudy} onRecalibrate={recalibrate}
+    sleeping={sleeping} onActivity={activity}
     onTest={inject}
     onCancel={() => {
       reset();

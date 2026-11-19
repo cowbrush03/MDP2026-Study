@@ -39,6 +39,8 @@ interface Props {
   onCancel: () => void;
   onRetry: () => void;
   onTest: (types: DetectionType[]) => void;
+  sleeping: boolean;
+  onActivity: () => void;
 }
 
 function formatTime(seconds: number) {
@@ -62,7 +64,8 @@ export function StudySeatScreen(props: Props) {
     : studyState === "finished" ? "오늘의 학습 기록" : "학습 중";
 
   return (
-    <main className={`${styles.screen} ${studyState === "studying" && lastDetection ? styles.warning : ""}`}>
+    <main className={`${styles.screen} ${studyState === "studying" && lastDetection ? styles.warning : ""}`}
+      onPointerDownCapture={props.sleeping ? undefined : props.onActivity}>
       <div className={styles.shell}>
         <header className={styles.header}>
           <div className={styles.brand}>
@@ -169,6 +172,15 @@ export function StudySeatScreen(props: Props) {
           {studyState === "finished" && <button className={styles.finishButton} onClick={props.onReset}>처음으로<ArrowRight size={24} aria-hidden="true" /></button>}
         </footer>
       </div>
+      {props.sleeping && (
+        // 잠든 동안에는 화면 전체를 덮어서, 깨우려고 누른 터치가 아래 버튼에 닿지 않게 한다.
+        <div className={styles.sleep} role="button" tabIndex={0} aria-label="화면 켜기"
+          onClick={props.onActivity}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") props.onActivity(); }}>
+          <time className={styles.sleepClock} suppressHydrationWarning>{currentTime ? currentTime.slice(0, 5) : "--:--"}</time>
+          <p className={styles.sleepHint}>자리에 앉으면 다시 켜져요</p>
+        </div>
+      )}
       {showDeveloper && <DeveloperModal enabled={developerMode} setEnabled={setDeveloperMode} onClose={() => setShowDeveloper(false)} onTest={props.onTest} studyState={studyState} />}
     </main>
   );
