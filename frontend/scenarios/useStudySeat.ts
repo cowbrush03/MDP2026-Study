@@ -14,6 +14,8 @@ export function useStudySeat(
   const [state, setState] = useState(() => new StudySeatSession().snapshot(0));
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
   const requestId = useRef<string | null>(null);
+  const feedbackRef = useRef(feedback);
+  useEffect(() => { feedbackRef.current = feedback; }, [feedback]);
 
   const requestCalibration = useCallback(async (id: string) => {
     setCalibrationError(null);
@@ -51,7 +53,13 @@ export function useStudySeat(
   }), [onSensor, feedback]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setState(session.current.tick(performance.now())), 200);
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      setState(session.current.tick(now));
+      // 경고가 이어지면 진동을 끊어서 반복한다 (감지 횟수는 늘리지 않음).
+      const targets = session.current.repeatFeedback(now);
+      if (targets.length) feedbackRef.current(targets);
+    }, 200);
     return () => window.clearInterval(timer);
   }, []);
 

@@ -13,6 +13,8 @@ import type { FeedbackTarget } from "../scenarios/studySeatEngine";
 import { FEEDBACK_SLOTS } from "../scenarios/studySeatEngine";
 
 // 졸음(방석)은 깨우는 것이 목적이라 자세(등받이)보다 세고 길게 진동한다.
+// 한 번 울리는 세기와 길이(ms). 경고가 이어지면 FEEDBACK_REPEAT_MS(studySeatEngine.ts)마다
+// 다시 울려서 '울림 → 쉼 → 울림'으로 끊어서 반복된다.
 const FEEDBACK_VIBRATION: Record<FeedbackTarget, { duty: number; duration: number }> = {
   BACKREST: { duty: 40, duration: 1200 },
   SEAT_CUSHION: { duty: 85, duration: 1500 },

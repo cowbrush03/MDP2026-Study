@@ -16,6 +16,7 @@ from iot.provider_factory import get_device_provider
 from schemas.common import DataResponse
 from schemas.device import ActuatorControlRequest, DeviceStateReportRequest
 from services.device_control import broadcast_device_state, set_actuator
+from services.seat_lighting import seat_lighting
 from websocket_manager import ws_manager
 
 
@@ -203,6 +204,8 @@ async def report_device_state(
             "unit": payload.unit,
             "updated_at": now_iso,
         })
+        # 초음파 거리는 학습 좌석 자동 소등의 엎드림 판단에도 쓴다.
+        seat_lighting.receive_distance(device_id, payload.value)
 
     return {
         "data": {
