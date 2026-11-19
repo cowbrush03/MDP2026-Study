@@ -166,6 +166,10 @@ async def apply_state_reports(
         })
         accepted.append(slot_id)
 
+        # 초음파 거리는 학습 좌석 자동 소등의 엎드림 판단에도 쓴다.
+        from services.seat_lighting import seat_lighting
+        seat_lighting.receive_distance(slot_id, value)
+
         # 자동화 규칙 판정 (센서 임계값 트리거)
         try:
             await rule_engine.on_sensor_value(slot_id, value, numeric)

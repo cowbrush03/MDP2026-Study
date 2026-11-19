@@ -80,6 +80,72 @@ class SeatLightingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.stop.await_count, 2)
 
 
+class SeatLightingSlumpTests(unittest.IsolatedAsyncioTestCase):
+    """얼굴은 안 보이지만 초음파 거리가 가까우면(엎드림) 최대 5분까지 자리 비움으로 세지 않는다."""
+
+    def setUp(self):
+        self.lighting = SeatLighting(absence_seconds=5, slump_max_seconds=300)
+        self.stop = AsyncMock()
+        self.patcher = patch("services.seat_lighting.set_actuator", self.stop)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def step(self, now, cm=60):
+        self.lighting.receive("SEAT_TELEMETRY", "SEAT_01",
+                              {"is_occupied": False, "face_visible": False}, now)
+        if cm is not None:
+            self.lighting.receive_distance("sensor_01", {"value": cm}, now)
+
+    async def test_slumped_seat_keeps_light_on(self):
+        for second in range(0, 120):
+            self.step(second)
+            await self.lighting.tick(second)
+        self.stop.assert_not_awaited()
+
+    async def test_far_distance_is_absence(self):
+        for second in range(0, 6):
+            self.step(second, cm=150)
+            await self.lighting.tick(second)
+        self.stop.assert_awaited_once_with("actuator_01", "off", operator="system")
+
+    async def test_stale_distance_is_absence(self):
+        self.step(0)
+        for second in range(1, 10):
+            self.step(second, cm=None)
+            await self.lighting.tick(second)
+        self.stop.assert_awaited_once()
+
+    async def test_slump_counts_as_seated_for_five_minutes_only(self):
+        for second in range(0, 300):
+            self.step(second)
+            await self.lighting.tick(second)
+        self.stop.assert_not_awaited()
+        for second in range(300, 306):
+            self.step(second)
+            await self.lighting.tick(second)
+        self.stop.assert_awaited_once()
+
+    async def test_face_return_resets_slump_timer(self):
+        for second in range(0, 250):
+            self.step(second)
+        self.lighting.receive("SEAT_TELEMETRY", "SEAT_01",
+                              {"is_occupied": True, "face_visible": True}, 250)
+        for second in range(251, 500):
+            self.step(second)
+            await self.lighting.tick(second)
+        self.stop.assert_not_awaited()
+
+    async def test_other_sensor_and_invalid_values_are_ignored(self):
+        self.step(0, cm=None)
+        self.lighting.receive_distance("sensor_02", {"value": 60}, 0)
+        self.lighting.receive_distance("sensor_01", {"value": "60"}, 0)
+        self.lighting.receive_distance("sensor_01", {"pressed": True}, 0)
+        for second in range(1, 7):
+            self.step(second, cm=None)
+            await self.lighting.tick(second)
+        self.stop.assert_awaited_once()
+
+
 class SeatLightingConnectionTests(unittest.TestCase):
     def test_http_telemetry_turns_off_light_without_browser(self):
         with patch.object(main, "init_db"), \

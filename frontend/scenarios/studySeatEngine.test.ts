@@ -301,3 +301,55 @@ test("시작과 재개 모두 요청한 보정의 완료 신호만 수락한다"
   assert.equal(state.snapshot(2500).startTime, at);
   assert.equal(state.snapshot(2500).detectionLogs.length, 1);
 });
+
+test("자세 경고가 이어지면 진동을 끊어서 반복하지만 감지 횟수는 늘리지 않는다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  assert.deepEqual(state.receive(telemetry({ posture_status: "TURTLE_NECK" }), 1000, at), ["BACKREST"]);
+  const pulses: number[] = [];
+  for (let now = 1200; now <= 12000; now += 200) {
+    if (now % 1000 === 0) state.receive(telemetry({ posture_status: "TURTLE_NECK" }), now, at);
+    if (state.repeatFeedback(now).includes("BACKREST")) pulses.push(now);
+  }
+  assert.deepEqual(pulses, [4600, 8200, 11800]);
+  assert.equal(state.snapshot(12000).detectionLogs.length, 1);
+  // 자세가 돌아오면 반복을 멈춘다
+  state.receive(telemetry(), 12200, at);
+  assert.deepEqual(state.repeatFeedback(16000), []);
+});
+
+test("졸음이 이어지면 방석 진동을 3초마다 반복하고 일시정지하면 멈춘다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  assert.deepEqual(state.receive(telemetry({ drowsiness_detected: true }), 1000, at), ["SEAT_CUSHION"]);
+  state.receive(telemetry({ drowsiness_detected: true }), 2000, at);
+  assert.deepEqual(state.repeatFeedback(3800), []);
+  state.receive(telemetry({ drowsiness_detected: true }), 4000, at);
+  assert.deepEqual(state.repeatFeedback(4000), ["SEAT_CUSHION"]);
+  state.pauseManually(4200);
+  state.receive(telemetry({ drowsiness_detected: true }), 5000, at);
+  assert.deepEqual(state.repeatFeedback(8000), []);
+});
+
+test("엎드림은 얼굴이 사라진 뒤 5분까지만 착석으로 보고 그 뒤에는 자리 비움으로 일시정지한다", () => {
+  const state = session();
+  state.receive(telemetry(), 0, at);
+  state.receiveDistance(60, 0, at);
+  let pulses = 0;
+  for (let now = 1000; now <= 299000; now += 1000) {
+    state.receive(faceLost(now < 4000), now, at);
+    state.receiveDistance(60, now, at);
+    pulses += state.repeatFeedback(now).length;
+  }
+  const before = state.snapshot(299000);
+  assert.equal(before.studyState, "studying");
+  assert.equal(before.slumped, true);
+  assert.equal(before.detectionLogs.length, 1);
+  assert.ok(pulses > 60, `엎드려 있는 동안 등받이 진동이 반복돼야 함 (${pulses})`);
+  state.receive(faceLost(false), 300000, at);
+  state.receiveDistance(60, 300500, at);
+  const after = state.tick(301000);
+  assert.equal(after.studyState, "paused");
+  assert.match(after.status, /5분/);
+  assert.ok(after.studySeconds >= 299 && after.studySeconds <= 301, String(after.studySeconds));
+});

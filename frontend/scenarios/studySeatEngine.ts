@@ -38,6 +38,15 @@ export const NEAR_DISTANCE_CM = 100;
 export const DISTANCE_TIMEOUT_MS = 3000;
 // 고개를 잠깐 돌린 것과 구분하려고 얼굴이 이 시간 이상 안 보일 때만 자세 경고를 띄운다.
 export const FACE_LOST_WARNING_MS = 1500;
+// 엎드림(얼굴 안 보임 + 초음파 가까움)은 이 시간까지만 착석으로 본다. 센서 앞에 가방이나
+// 의자 등받이가 있어 사람이 떠나도 가깝게 잡히는 경우 학습 시간이 끝없이 늘지 않게 한다.
+export const SLUMP_MAX_MS = 5 * 60 * 1000;
+// 경고가 이어지는 동안 진동을 끊어서 반복하는 간격(ms). 한 번의 진동 길이는 page.tsx에서 정한다.
+// Pi는 1초마다 명령을 읽어 가므로 쉬는 구간이 1초보다 충분히 길어야 끊김이 느껴진다.
+export const FEEDBACK_REPEAT_MS: Record<FeedbackTarget, number> = {
+  BACKREST: 3500,
+  SEAT_CUSHION: 3000,
+};
 
 export function parseSeatTelemetry(event: VisionMessage, receivedAt: string): SeatTelemetry | null {
   const extra = event.extra;
@@ -81,6 +90,7 @@ export class StudySeatSession {
   private distanceCm: number | null = null;
   private distanceAt = -Infinity;
   private faceMissingSince: number | null = null;
+  private lastFeedbackAt: Record<DetectionType, number> = { posture: -Infinity, drowsiness: -Infinity };
 
   private fresh(now: number) {
     return this.connected && this.telemetry !== null && now - this.seenAt < TELEMETRY_TIMEOUT_MS;
@@ -91,17 +101,23 @@ export class StudySeatSession {
       && now - this.distanceAt < DISTANCE_TIMEOUT_MS;
   }
 
+  /** 얼굴이 안 보인 지 SLUMP_MAX_MS가 지나 엎드림을 더는 착석으로 보지 않는 상태 */
+  private slumpExpired(now: number) {
+    return this.faceMissingSince !== null && now - this.faceMissingSince >= SLUMP_MAX_MS;
+  }
+
   /** 카메라에 얼굴은 안 보이지만 초음파 센서로는 가까이 앉아 있는 상태 (엎드림·고개 숙임). */
   private slumped(now: number) {
     return this.phase === "studying" && this.telemetry !== null && !this.telemetry.faceVisible
       && this.faceMissingSince !== null && now - this.faceMissingSince >= FACE_LOST_WARNING_MS
-      && this.near(now);
+      && this.near(now) && !this.slumpExpired(now);
   }
 
-  /** 비전이 자리 비움으로 판단해도 얼굴만 사라지고 거리가 가까우면 착석으로 본다. */
+  /** 비전이 자리 비움으로 판단해도 얼굴만 사라지고 거리가 가까우면 (최대 5분까지) 착석으로 본다. */
   private present(now: number) {
     const telemetry = this.telemetry;
-    return Boolean(telemetry && (telemetry.occupied || (!telemetry.faceVisible && this.near(now))));
+    return Boolean(telemetry && (telemetry.occupied
+      || (!telemetry.faceVisible && this.near(now) && !this.slumpExpired(now))));
   }
 
   tick(now: number) {
@@ -183,6 +199,7 @@ export class StudySeatSession {
     this.active = { posture: false, drowsiness: false };
     this.manual.clear();
     this.manualUntil = 0;
+    this.lastFeedbackAt = { posture: -Infinity, drowsiness: -Infinity };
     this.manualPause = false;
     this.recalibrating = false;
     this.faceMissingSince = null;
@@ -244,10 +261,28 @@ export class StudySeatSession {
       if (warnings[type] && !this.active[type]) {
         this.logs = [...this.logs, { type, time }];
         targets.add(type === "posture" ? "BACKREST" : "SEAT_CUSHION");
+        this.lastFeedbackAt[type] = now;
       }
       this.active[type] = warnings[type];
     }
     return [...targets];
+  }
+
+  /**
+   * 자세·졸음 경고가 이어지는 동안 FEEDBACK_REPEAT_MS마다 다시 진동할 대상을 돌려준다.
+   * 감지 기록(횟수)은 경고가 처음 시작될 때만 남긴다. 화면이 주기적으로 호출한다.
+   */
+  repeatFeedback(now: number): FeedbackTarget[] {
+    if (this.phase !== "studying" || !this.fresh(now)) return [];
+    const targets: FeedbackTarget[] = [];
+    for (const type of ["posture", "drowsiness"] as const) {
+      const target: FeedbackTarget = type === "posture" ? "BACKREST" : "SEAT_CUSHION";
+      if (this.active[type] && now - this.lastFeedbackAt[type] >= FEEDBACK_REPEAT_MS[target]) {
+        this.lastFeedbackAt[type] = now;
+        targets.push(target);
+      }
+    }
+    return targets;
   }
 
   inject(types: DetectionType[], now: number, time: string): FeedbackTarget[] {
@@ -273,7 +308,9 @@ export class StudySeatSession {
       : !fresh ? "카메라 감지 대기 · 시간 일시정지"
       : this.phase === "paused" && this.manualPause ? (canResume ? "일시정지 중 · 학습 재개 버튼을 눌러 주세요"
         : "일시정지 중 · 자리에 앉아 카메라를 바라봐 주세요")
-      : !this.present(now) ? "자리 비움 · 시간 일시정지"
+      : !this.present(now) ? (this.slumpExpired(now) && this.near(now)
+        ? "얼굴이 5분 넘게 보이지 않아 자리 비움으로 처리했어요 · 시간 일시정지"
+        : "자리 비움 · 시간 일시정지")
       : this.phase === "paused" ? (canResume ? "얼굴 확인됨 · 학습 재개 버튼을 눌러 주세요"
         : "얼굴 확인 대기 · 시간 일시정지")
       : this.phase === "calibrating" ? "정면을 바라보고 자세 보정이 끝날 때까지 기다려 주세요"
