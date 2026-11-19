@@ -13,12 +13,12 @@ import { useSeatSleep } from "../scenarios/useSeatSleep";
 import type { FeedbackTarget } from "../scenarios/studySeatEngine";
 import { FEEDBACK_SLOTS } from "../scenarios/studySeatEngine";
 
-// 졸음(방석)은 깨우는 것이 목적이라 자세(등받이)보다 세고 길게 진동한다.
-// 한 번 울리는 세기와 길이(ms). 경고가 이어지면 FEEDBACK_REPEAT_MS(studySeatEngine.ts)마다
+// 한 번 울리는 길이(ms). 경고가 이어지면 FEEDBACK_REPEAT_MS(studySeatEngine.ts)마다
 // 다시 울려서 '울림 → 쉼 → 울림'으로 끊어서 반복된다.
-const FEEDBACK_VIBRATION: Record<FeedbackTarget, { duty: number; duration: number }> = {
-  BACKREST: { duty: 40, duration: 1200 },
-  SEAT_CUSHION: { duty: 85, duration: 1500 },
+// 세기는 보내지 않는다. Pi의 pi/slot_map.py에서 모터별 default_duty로 정한다.
+const FEEDBACK_VIBRATION: Record<FeedbackTarget, { duration: number }> = {
+  BACKREST: { duration: 1200 },
+  SEAT_CUSHION: { duration: 1500 },
 };
 
 const formatClock = (date: Date) => {
